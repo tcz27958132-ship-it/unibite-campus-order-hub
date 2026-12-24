@@ -1,22 +1,18 @@
-// Google Cloud (Firebase Auth + Cloud Firestore) & Real-Time Multi-Tab Sync Engine
-// Supports:
-// 1. Out-of-the-box Zero-Config Real-Time Sync across browser tabs (BroadcastChannel + localStorage)
-// 2. Live Google Cloud Firebase connection (GoogleAuthProvider + Anonymous Guest + Cloud Firestore onSnapshot)
-//    whenever valid Firebase project credentials are configured via the Cloud Setup modal.
+// Cloud Store Engine — Supports Google Cloud (Firebase Auth + Cloud Firestore) via js/firebase-config.js
+// Falls back cleanly to local cross-tab persistence until the founder pastes their Firebase config into js/firebase-config.js.
 
 import { createInitialState } from './seed-data.js';
+import { FIREBASE_CONFIG } from './firebase-config.js';
 
-const STORAGE_KEY = 'unibite_cloud_state_v1';
-const SESSION_KEY = 'unibite_auth_session_v1';
-const FIREBASE_CFG_KEY = 'unibite_firebase_config_v1';
-const CHANNEL_NAME = 'unibite_realtime_sync_v1';
+const STORAGE_KEY = 'unibite_cloud_state_v2';
+const SESSION_KEY = 'unibite_student_session_v2';
+const CHANNEL_NAME = 'unibite_realtime_sync_v2';
 
 class CloudStore {
   constructor() {
     this.listeners = new Set();
     this.state = this._loadLocalState();
     this.session = this._loadSession();
-    this.firebaseConfig = this._loadFirebaseConfig();
     this.isFirebaseLive = false;
     this.firestoreDb = null;
     this.firebaseAuth = null;
@@ -40,23 +36,23 @@ class CloudStore {
       });
     }
 
-    if (this.firebaseConfig && this.firebaseConfig.apiKey && this.firebaseConfig.projectId) {
-      this._initFirebase(this.firebaseConfig);
+    if (FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId) {
+      this._initFirebase(FIREBASE_CONFIG);
     }
   }
 
   _loadLocalState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.vendors) && Array.isArray(parsed.orders)) {
-          return parsed;
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.vendors) && Array.isArray(parsed.orders)) {
+            return parsed;
+          }
         }
       }
-    } catch (_) {
-      // Fallback to seed state
-    }
+    } catch (_) {}
     const seed = createInitialState();
     this._saveLocalState(seed, false);
     return seed;
@@ -65,10 +61,10 @@ class CloudStore {
   _saveLocalState(nextState, broadcast = true) {
     this.state = nextState;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
-    } catch (_) {
-      // Ignore quota issues
-    }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+      }
+    } catch (_) {}
     if (broadcast && this.channel) {
       this.channel.postMessage({ type: 'STATE_UPDATED', ts: Date.now() });
     }
@@ -83,33 +79,26 @@ class CloudStore {
 
   _loadSession() {
     try {
-      const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-      if (raw) return JSON.parse(raw);
+      if (typeof localStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+        if (raw) return JSON.parse(raw);
+      }
     } catch (_) {}
-    // Default signed-in demo Google student account so first impression works seamlessly,
-    // while allowing 1-click switch to Guest Mode or a brand-new Google Account!
     return {
       uid: 'google-uid-student-demo',
-      mode: 'google' // 'google' | 'guest'
+      mode: 'google'
     };
   }
 
   _saveSession(nextSession) {
     this.session = nextSession;
     try {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
-      localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+      if (typeof localStorage !== 'undefined') {
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+        localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+      }
     } catch (_) {}
     this._notify();
-  }
-
-  _loadFirebaseConfig() {
-    try {
-      const raw = localStorage.getItem(FIREBASE_CFG_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch (_) {
-      return null;
-    }
   }
 
   async _initFirebase(config) {
@@ -150,23 +139,9 @@ class CloudStore {
       this.isFirebaseLive = true;
       this._notify();
     } catch (err) {
-      console.warn('Firebase live connection fallback to local sync:', err);
+      console.warn('Firebase initialization skipped:', err);
       this.isFirebaseLive = false;
-      this._notify();
     }
-  }
-
-  saveFirebaseConfig(configObj) {
-    if (!configObj) {
-      localStorage.removeItem(FIREBASE_CFG_KEY);
-      this.firebaseConfig = null;
-      this.isFirebaseLive = false;
-      this._notify();
-      return;
-    }
-    localStorage.setItem(FIREBASE_CFG_KEY, JSON.stringify(configObj));
-    this.firebaseConfig = configObj;
-    this._initFirebase(configObj);
   }
 
   subscribe(fn) {
@@ -182,10 +157,6 @@ class CloudStore {
 
   getState() {
     return this.state;
-  }
-
-  getSession() {
-    return this.session;
   }
 
   getCurrentUser() {
@@ -217,9 +188,7 @@ class CloudStore {
         this._ensureUserPartition(fbUser.uid, 'google', fbUser.displayName || customNameStr || 'Google Student');
         this._saveSession({ uid: fbUser.uid, mode: 'google' });
         return;
-      } catch (_) {
-        // Fallback to simulated Google OAuth partition if popup blocked
-      }
+      } catch (_) {}
     }
     const uid = this.session.mode === 'google' && this.session.uid
       ? this.session.uid

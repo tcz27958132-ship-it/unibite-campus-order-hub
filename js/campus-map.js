@@ -1,149 +1,264 @@
-// Grab-Style Interactive Campus Vector GPS Live Map
-// Zero external API key required, 100% localized in ZH / EN / MS, works online & offline!
+// 100% Free Real Interactive Street Map Engine (Leaflet + OpenStreetMap + OSRM Real Road Routing + Browser GPS)
+// Zero API keys required, zero credit card billing required, real-world streets & campus buildings!
 
-import { CAMPUS_SPOTS } from './seed-data.js';
+import { getCampusSpots, getCampusCenter } from './seed-data.js';
 import { translate, localizeField } from './i18n.js';
 
-function escapeHtml(str) {
-  return String(str)
+function esc(str) {
+  return String(str ?? '')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 }
 
-// Interpolate along a curved 2-segment campus road path so the rider follows realistic campus roads
-export function computeRiderPosition(start, end, progressPct) {
-  const t = Math.max(0, Math.min(100, Number(progressPct || 0))) / 100;
-  // Midpoint bends gently via central campus ring road (50, 50)
-  const ctrlX = (start.x + end.x) / 2 + (start.y > 50 ? -6 : 6);
-  const ctrlY = (start.y + end.y) / 2 - 8;
+// Haversine real-world distance in meters between two GPS coordinates
+export function haversineMeters(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
 
-  // Quadratic Bezier curve interpolation
+// Interpolate real GPS coordinates between kitchen and drop-off spot when simulating route progress
+export function interpolateGps(startLat, startLng, endLat, endLng, pct) {
+  const t = Math.max(0, Math.min(100, Number(pct || 0))) / 100;
+  // Slight realistic curve along street corridor
+  const midLat = (startLat + endLat) / 2 + 0.0012;
+  const midLng = (startLng + endLng) / 2 - 0.0009;
   const inv = 1 - t;
-  const x = inv * inv * start.x + 2 * inv * t * ctrlX + t * t * end.x;
-  const y = inv * inv * start.y + 2 * inv * t * ctrlY + t * t * end.y;
   return {
-    x: Number(x.toFixed(1)),
-    y: Number(y.toFixed(1)),
-    ctrlX: Number(ctrlX.toFixed(1)),
-    ctrlY: Number(ctrlY.toFixed(1))
+    lat: Number((inv * inv * startLat + 2 * inv * t * midLat + t * t * endLat).toFixed(6)),
+    lng: Number((inv * inv * startLng + 2 * inv * t * midLng + t * t * endLng).toFixed(6))
   };
 }
 
-export function renderOrderLiveMap(lang, order, vendor) {
-  const spot = CAMPUS_SPOTS.find((s) => s.id === order.spotId) || CAMPUS_SPOTS[0];
-  const start = (vendor && vendor.kitchenCoords) || { x: 18, y: 60 };
-  const end = { x: spot.x, y: spot.y };
-  const pct = order.status === 'delivered_unpaid' || order.status === 'completed'
-    ? 100
-    : Math.max(5, Math.min(100, Number(order.riderProgress || 15)));
+export function resolveOrderCoordinates(state, order, vendor) {
+  const spots = getCampusSpots(state);
+  const center = getCampusCenter(state);
+  const spot = spots.find((s) => s.id === order.spotId) || spots[0];
 
-  const pos = computeRiderPosition(start, end, pct);
+  const startLat = (vendor && vendor.kitchenLat) || center.lat - 0.0055;
+  const startLng = (vendor && vendor.kitchenLng) || center.lng + 0.0065;
+  const endLat = spot.lat;
+  const endLng = spot.lng;
 
-  // Compute realistic campus distance & ETA
-  const rawDistUnits = Math.hypot(end.x - start.x, end.y - start.y);
-  const totalMeters = Math.round(rawDistUnits * 14); // ~900m - 1200m across campus
-  const remainingMeters = Math.max(0, Math.round(totalMeters * (1 - pct / 100)));
-  const remainingMins = Math.max(1, Math.ceil(remainingMeters / 160));
+  let riderLat = order.riderLat;
+  let riderLng = order.riderLng;
+
+  if (order.status === 'delivered_unpaid' || order.status === 'completed') {
+    riderLat = endLat;
+    riderLng = endLng;
+  } else if (!order.usingRealGps || !riderLat || !riderLng) {
+    const interp = interpolateGps(startLat, startLng, endLat, endLng, order.riderProgress || 20);
+    riderLat = interp.lat;
+    riderLng = interp.lng;
+  }
+
+  const remainingMeters =
+    order.status === 'delivered_unpaid' || order.status === 'completed'
+      ? 0
+      : haversineMeters(riderLat, riderLng, endLat, endLng);
+
+  return {
+    spot,
+    startLat,
+    startLng,
+    endLat,
+    endLng,
+    riderLat,
+    riderLng,
+    remainingMeters
+  };
+}
+
+// Renders the HTML container for an order's live real street map (mounted after DOM paint via mountAllLiveMaps)
+export function renderOrderLiveMap(lang, order, vendor, state, scopePrefix = 'stu') {
+  const coords = resolveOrderCoordinates(state, order, vendor);
+  const remainingMins = Math.max(1, Math.ceil(coords.remainingMeters / 260));
   const secsAgo = Math.max(1, Math.min(59, Math.round((Date.now() - (order.lastGpsTimestamp || Date.now())) / 1000)));
 
-  const statusText = pct >= 100
-    ? translate(lang, 'mapArrivedText')
-    : translate(lang, 'mapDistanceEta', { meters: remainingMeters, mins: remainingMins });
+  const statusText =
+    coords.remainingMeters <= 25 || order.status === 'delivered_unpaid' || order.status === 'completed'
+      ? translate(lang, 'mapArrivedText')
+      : translate(lang, 'mapDistanceEta', { meters: coords.remainingMeters, mins: remainingMins });
 
   const riderDisplayName = localizeField(lang, order.riderName);
-  const destShortName = localizeField(lang, spot.shortName || spot.name);
-  const pillWidth = Math.max(124, destShortName.length * (lang === 'zh' ? 14 : 7.8) + 22);
-
-  // Render campus landmark dots in background with complete untruncated short names
-  const backgroundSpotsSvg = CAMPUS_SPOTS.map((s) => {
-    const isTarget = s.id === spot.id;
-    if (isTarget) return '';
-    const bgLabel = localizeField(lang, s.shortName || s.name);
-    return `
-      <g class="map-bg-building" transform="translate(${s.x * 6}, ${s.y * 3.2})">
-        <rect x="-8" y="-6" width="16" height="12" rx="3" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1"/>
-        <text y="16" text-anchor="middle" fill="#64748b" font-size="9.5" font-weight="600">${escapeHtml(bgLabel)}</text>
-      </g>
-    `;
-  }).join('');
-
-  const sx = start.x * 6;
-  const sy = start.y * 3.2;
-  const cx = pos.ctrlX * 6;
-  const cy = pos.ctrlY * 3.2;
-  const ex = end.x * 6;
-  const ey = end.y * 3.2;
-  const rx = pos.x * 6;
-  const ry = pos.y * 3.2;
+  const mapDomId = `leaflet-map-${scopePrefix}-${order.id}`;
 
   return `
     <div class="campus-map-card">
       <div class="campus-map-topbar">
         <div class="map-title-group">
           <span class="live-gps-dot"></span>
-          <strong>${escapeHtml(translate(lang, 'mapHeaderTitle'))}</strong>
+          <strong>${esc(translate(lang, 'mapRealTitle'))}</strong>
         </div>
-        <span class="map-ping-badge">${escapeHtml(translate(lang, 'mapLastPing', { sec: secsAgo }))}</span>
+        <span class="map-ping-badge">${esc(translate(lang, 'mapLastPing', { sec: secsAgo }))}</span>
       </div>
 
       <div class="campus-map-eta-strip">
-        <div class="eta-main">🛵 ${escapeHtml(statusText)}</div>
-        <div class="eta-rider">${escapeHtml(translate(lang, 'mapRiderNameLabel'))}: <strong>${escapeHtml(riderDisplayName)}</strong></div>
+        <div class="eta-main">🛵 ${esc(statusText)}</div>
+        <div class="eta-rider">${esc(translate(lang, 'mapRiderNameLabel'))}: <strong>${esc(riderDisplayName)}</strong></div>
       </div>
 
-      <div class="campus-svg-wrapper">
-        <svg viewBox="0 0 600 320" class="campus-vector-svg" role="img" aria-label="${escapeHtml(translate(lang, 'mapHeaderTitle'))}">
-          <!-- Campus Ground & Green Park Zones -->
-          <rect width="600" height="320" fill="#f1f8f4" rx="12"/>
-          <ellipse cx="310" cy="155" rx="145" ry="82" fill="#dcfce7" opacity="0.7"/>
-          <path d="M 0 250 Q 190 220 380 275 T 600 260 L 600 320 L 0 320 Z" fill="#e0f2fe" opacity="0.75"/>
-
-          <!-- Campus Ring Roads -->
-          <path d="M 40 210 Q 180 110 330 135 T 555 90" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
-          <path d="M 40 210 Q 180 110 330 135 T 555 90" fill="none" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round"/>
-          <path d="M 105 95 L 300 142 L 495 178" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/>
-          <path d="M 105 95 L 300 142 L 495 178" fill="none" stroke="#e2e8f0" stroke-width="10" stroke-linecap="round"/>
-          <ellipse cx="305" cy="148" rx="115" ry="68" fill="none" stroke="#e2e8f0" stroke-width="10"/>
-
-          <!-- Other Campus Landmarks -->
-          ${backgroundSpotsSvg}
-
-          <!-- Planned Delivery Route Curve -->
-          <path d="M ${sx} ${sy} Q ${cx} ${cy} ${ex} ${ey}" fill="none" stroke="#94a3b8" stroke-width="4" stroke-dasharray="7 6" stroke-linecap="round"/>
-          <!-- Active Completed Segment Highlight -->
-          <path d="M ${sx} ${sy} Q ${(sx + rx) / 2} ${(sy + ry) / 2 - 12} ${rx} ${ry}" fill="none" stroke="#00a859" stroke-width="5" stroke-linecap="round"/>
-
-          <!-- Start Marker: Vendor Kitchen -->
-          <g transform="translate(${sx}, ${sy})">
-            <circle r="13" fill="#0f172a" stroke="#ffffff" stroke-width="2.5"/>
-            <text y="4" text-anchor="middle" font-size="12">🏪</text>
-          </g>
-
-          <!-- Destination Marker: Student Hostel / Faculty -->
-          <g transform="translate(${ex}, ${ey})">
-            <circle r="18" fill="#ef4444" opacity="0.18"/>
-            <circle r="13" fill="#ef4444" stroke="#ffffff" stroke-width="2.5"/>
-            <text y="4" text-anchor="middle" font-size="12">📍</text>
-            <rect x="${-pillWidth / 2}" y="-35" width="${pillWidth}" height="20" rx="10" fill="#0f172a" opacity="0.9"/>
-            <text y="-21" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="600">${escapeHtml(destShortName)}</text>
-          </g>
-
-          <!-- Live Moving Driver Marker -->
-          <g transform="translate(${rx}, ${ry})" class="rider-live-marker">
-            <circle r="24" fill="#00a859" opacity="0.22" class="gps-pulse-ring"/>
-            <circle r="16" fill="#00a859" stroke="#ffffff" stroke-width="3"/>
-            <text y="5" text-anchor="middle" font-size="14">🛵</text>
-          </g>
-        </svg>
-      </div>
+      <div
+        id="${esc(mapDomId)}"
+        class="real-leaflet-container"
+        data-leaflet-order="${esc(order.id)}"
+        data-start-lat="${coords.startLat}"
+        data-start-lng="${coords.startLng}"
+        data-end-lat="${coords.endLat}"
+        data-end-lng="${coords.endLng}"
+        data-rider-lat="${coords.riderLat}"
+        data-rider-lng="${coords.riderLng}"
+        data-vendor-label="${esc(localizeField(lang, vendor ? vendor.name : order.vendorName))}"
+        data-dest-label="${esc(localizeField(lang, coords.spot.name))}"
+        data-rider-label="${esc(riderDisplayName)}"
+      ></div>
 
       <div class="campus-map-legend">
-        <span><i class="legend-dot vendor"></i> ${escapeHtml(translate(lang, 'mapLegendVendor'))}</span>
-        <span><i class="legend-dot rider"></i> ${escapeHtml(translate(lang, 'mapLegendRider'))} (${pct}%)</span>
-        <span><i class="legend-dot dest"></i> ${escapeHtml(translate(lang, 'mapLegendDest'))}</span>
+        <span><i class="legend-dot vendor"></i> ${esc(translate(lang, 'mapLegendVendor'))}</span>
+        <span><i class="legend-dot rider"></i> ${esc(translate(lang, 'mapLegendRider'))}</span>
+        <span><i class="legend-dot dest"></i> ${esc(translate(lang, 'mapLegendDest'))}</span>
       </div>
     </div>
   `;
+}
+
+// Registry of live Leaflet map instances so re-renders update marker coordinates smoothly without flickering!
+const activeLeafletMaps = new Map();
+const routeGeometryCache = new Map();
+
+// Fetch real driving/motorbike road polyline from free OSRM public routing service (falls back to smooth curve)
+async function fetchRealRoadPolyline(startLat, startLng, endLat, endLng) {
+  const key = `${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}`;
+  if (routeGeometryCache.has(key)) {
+    return routeGeometryCache.get(key);
+  }
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${startLng},${startLat};${endLng},${endLat}?overview=full&geometries=geojson`;
+    const res = await fetch(url);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.routes && data.routes[0] && data.routes[0].geometry) {
+        const latlngs = data.routes[0].geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+        routeGeometryCache.set(key, latlngs);
+        return latlngs;
+      }
+    }
+  } catch (_) {}
+  // Fallback smooth 12-point road curve
+  const fallback = [];
+  for (let i = 0; i <= 12; i++) {
+    const p = interpolateGps(startLat, startLng, endLat, endLng, (i / 12) * 100);
+    fallback.push([p.lat, p.lng]);
+  }
+  routeGeometryCache.set(key, fallback);
+  return fallback;
+}
+
+export function mountAllLiveMaps() {
+  if (typeof document === 'undefined' || typeof window === 'undefined' || !window.L) {
+    return;
+  }
+  const L = window.L;
+  const containers = document.querySelectorAll('[data-leaflet-order]');
+  const seenIds = new Set();
+
+  // Prune old detached map instances
+  for (const [id, entry] of activeLeafletMaps.entries()) {
+    const el = document.getElementById(id);
+    if (!el || el !== entry.container) {
+      try {
+        entry.map.remove();
+      } catch (_) {}
+      activeLeafletMaps.delete(id);
+    }
+  }
+
+  containers.forEach((el) => {
+    const id = el.id;
+    seenIds.add(id);
+
+    const startLat = Number(el.dataset.startLat);
+    const startLng = Number(el.dataset.startLng);
+    const endLat = Number(el.dataset.endLat);
+    const endLng = Number(el.dataset.endLng);
+    const riderLat = Number(el.dataset.riderLat);
+    const riderLng = Number(el.dataset.riderLng);
+    const vendorLabel = el.dataset.vendorLabel || '';
+    const destLabel = el.dataset.destLabel || '';
+    const riderLabel = el.dataset.riderLabel || '';
+
+    const map = L.map(el, {
+      zoomControl: true,
+      scrollWheelZoom: false
+    });
+
+    // 100% Free OpenStreetMap real street tiles
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    const vendorIcon = L.divIcon({
+      className: 'custom-pin-icon',
+      html: `<div class="pin-bubble pin-vendor">🏪</div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17]
+    });
+
+    const destIcon = L.divIcon({
+      className: 'custom-pin-icon',
+      html: `<div class="pin-bubble pin-dest">📍</div>`,
+      iconSize: [36, 36],
+      iconAnchor: [18, 18]
+    });
+
+    const riderIcon = L.divIcon({
+      className: 'custom-pin-icon',
+      html: `<div class="pin-bubble pin-rider">🛵</div>`,
+      iconSize: [42, 42],
+      iconAnchor: [21, 21]
+    });
+
+    L.marker([startLat, startLng], { icon: vendorIcon })
+      .addTo(map)
+      .bindPopup(`<strong>${esc(vendorLabel)}</strong>`);
+
+    L.marker([endLat, endLng], { icon: destIcon })
+      .addTo(map)
+      .bindPopup(`<strong>${esc(destLabel)}</strong>`);
+
+    const riderMarker = L.marker([riderLat, riderLng], { icon: riderIcon, zIndexOffset: 500 })
+      .addTo(map)
+      .bindPopup(`<strong>${esc(riderLabel)}</strong>`);
+
+    const bounds = L.latLngBounds([
+      [startLat, startLng],
+      [endLat, endLng],
+      [riderLat, riderLng]
+    ]);
+    map.fitBounds(bounds, { padding: [38, 38], maxZoom: 16 });
+
+    // Draw real street road route line from free OSRM router
+    fetchRealRoadPolyline(startLat, startLng, endLat, endLng).then((latlngs) => {
+      if (!document.getElementById(id)) return;
+      L.polyline(latlngs, {
+        color: '#00a859',
+        weight: 5,
+        opacity: 0.82
+      }).addTo(map);
+    });
+
+    setTimeout(() => {
+      map.invalidateSize();
+    }, 120);
+
+    activeLeafletMaps.set(id, { map, container: el, riderMarker });
+  });
 }

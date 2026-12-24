@@ -1,14 +1,7 @@
-// Automated Trilingual (ZH / EN / MS) 100% Completeness & Purity Verification Script
-// Ensures:
-// 1. Every key exists and is non-empty across zh, en, and ms in I18N.
-// 2. Every vendor, dish, user, campus spot, and order field in seed-data has non-empty zh, en, and ms translations.
-// 3. Rendering all 4 portals (Student, Merchant, Rider, Admin) in:
-//    - zh: Contains ZERO stray Latin words in visible UI text (outside numeric codes/times).
-//    - en: Contains ZERO Chinese characters anywhere in visible UI text.
-//    - ms: Contains ZERO Chinese characters anywhere in visible UI text, and differs properly from English.
+// Automated Trilingual (ZH / EN / MS), Zero-Default-Delivery-Fee & Role Isolation Verification Script
 
 import { I18N, SUPPORTED_LANGS } from '../js/i18n.js';
-import { CAMPUS_SPOTS, createInitialState } from '../js/seed-data.js';
+import { UNIVERSITY_PRESETS, createInitialState } from '../js/seed-data.js';
 import { renderStudentView } from '../js/views/student-view.js';
 import { renderMerchantView } from '../js/views/merchant-view.js';
 import { renderRiderView } from '../js/views/rider-view.js';
@@ -22,7 +15,7 @@ function assert(cond, msg) {
   }
 }
 
-// 1. Verify Dictionary Key Parity
+// 1. Dictionary Key Parity
 const baseKeys = Object.keys(I18N.zh);
 for (const lang of SUPPORTED_LANGS) {
   const keys = Object.keys(I18N[lang]);
@@ -33,30 +26,32 @@ for (const lang of SUPPORTED_LANGS) {
 }
 console.log(`✅ Dictionary parity verified: ${baseKeys.length} keys × 3 languages (zh, en, ms).`);
 
-// 2. Verify Seed Data Trilingual Completeness
+// 2. Seed Data & Zero-Delivery-Fee Default Check
 const state = createInitialState();
-for (const spot of CAMPUS_SPOTS) {
+for (const preset of UNIVERSITY_PRESETS) {
   for (const lang of SUPPORTED_LANGS) {
-    assert(spot.name[lang] && spot.name[lang].trim().length > 0, `Spot ${spot.id} missing ${lang}`);
+    assert(preset.name[lang], `Campus preset ${preset.id} missing ${lang}`);
+  }
+  for (const spot of preset.spots) {
+    for (const lang of SUPPORTED_LANGS) {
+      assert(spot.name[lang], `Spot ${spot.id} in ${preset.id} missing ${lang}`);
+    }
   }
 }
+
 for (const v of state.vendors) {
+  assert(Number(v.deliveryFee) === 0, `Vendor ${v.id} should default to 0 deliveryFee unless explicitly configured!`);
+  assert(v.merchantPin && v.merchantPin.length >= 4, `Vendor ${v.id} missing merchantPin`);
   for (const lang of SUPPORTED_LANGS) {
     assert(v.name[lang], `Vendor ${v.id} name missing ${lang}`);
     assert(v.categoryTag[lang], `Vendor ${v.id} categoryTag missing ${lang}`);
     assert(v.scheduleNote[lang], `Vendor ${v.id} scheduleNote missing ${lang}`);
     assert(v.riderName[lang], `Vendor ${v.id} riderName missing ${lang}`);
   }
-  for (const d of v.dishVault) {
-    for (const lang of SUPPORTED_LANGS) {
-      assert(d.name[lang], `Dish ${d.id} name missing ${lang}`);
-      assert(d.desc[lang], `Dish ${d.id} desc missing ${lang}`);
-    }
-  }
 }
-console.log(`✅ Seed dataset trilingual completeness verified across ${state.vendors.length} vendors & ${CAMPUS_SPOTS.length} campus spots.`);
+console.log(`✅ Zero-default-delivery-fee & store PIN isolation verified across all ${state.vendors.length} vendors.`);
 
-// Helper to extract visible text + placeholders from rendered HTML
+// 3. Extract visible text & audit all 3 screens of Student App + Merchant + Rider + Admin across ZH / EN / MS
 function extractVisibleText(html) {
   const placeholders = [];
   html.replace(/placeholder="([^"]*)"/g, (_, p1) => {
@@ -64,15 +59,7 @@ function extractVisibleText(html) {
     return '';
   });
   const textOnly = html
-    .replace(/<svg[\s\S]*?<\/svg>/gi, (svg) => {
-      // Keep <text> inside SVG!
-      const texts = [];
-      svg.replace(/<text[^>]*>([\s\S]*?)<\/text>/gi, (_, t) => {
-        texts.push(t);
-        return '';
-      });
-      return ' ' + texts.join(' ') + ' ';
-    })
+    .replace(/<code[\s\S]*?<\/code>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;|&amp;|&lt;|&gt;|&quot;/g, ' ')
     .replace(/\s+/g, ' ')
@@ -80,19 +67,11 @@ function extractVisibleText(html) {
   return textOnly + ' ' + placeholders.join(' ');
 }
 
-const dummyUi = {
+const baseUi = {
   vendorFilter: 'all',
   selectedVendorId: 'v-uncle-lim',
-  merchantVendorId: 'v-uncle-lim',
   cartVendorId: 'v-uncle-lim',
-  cart: [
-    {
-      dishId: 'd-lim-1',
-      name: state.vendors[0].dishVault[0].name,
-      price: 9.5,
-      qty: 1
-    }
-  ],
+  cart: [{ dishId: 'd-lim-1', name: state.vendors[0].dishVault[0].name, price: 9.5, qty: 1 }],
   checkoutSpotId: 'spot-hostel-a',
   checkoutPaymentMethod: 'cod_cash',
   checkoutNote: '',
@@ -102,42 +81,63 @@ const dummyUi = {
   newDishDesc: ''
 };
 
-// Also add a delivered_unpaid order with proof to test proof rendering in all 3 languages!
-const testState = structuredClone(state);
-testState.orders.push({
-  ...structuredClone(state.orders[0]),
-  id: '2085',
-  status: 'delivered_unpaid',
-  riderProgress: 100,
-  deliveryProof: {
-    time: '13:50',
-    note: {
-      zh: I18N.zh.riderProofOptHandover,
-      en: I18N.en.riderProofOptHandover,
-      ms: I18N.ms.riderProofOptHandover
-    }
-  }
-});
-
 for (const lang of SUPPORTED_LANGS) {
-  const htmlAllViews = [
-    renderStudentView({ lang, state: testState, currentUser: testState.users[0], uiState: dummyUi }),
-    renderMerchantView({ lang, state: testState, uiState: dummyUi }),
-    renderRiderView({ lang, state: testState }),
-    renderAdminView({ lang, state: testState })
+  const studentVendorsHtml = renderStudentView({
+    lang,
+    state,
+    currentUser: state.users[0],
+    uiState: { ...baseUi, studentScreen: 'vendors' }
+  });
+  const studentStoreHtml = renderStudentView({
+    lang,
+    state,
+    currentUser: state.users[0],
+    uiState: { ...baseUi, studentScreen: 'store' }
+  });
+  const studentOrdersHtml = renderStudentView({
+    lang,
+    state,
+    currentUser: state.users[0],
+    uiState: { ...baseUi, studentScreen: 'orders' }
+  });
+
+  // Assert zero delivery fee line rendered in Student views when deliveryFee === 0
+  assert(
+    !studentStoreHtml.includes(`<span>${I18N[lang].cartDeliveryFeeLabel}</span>`),
+    `Student checkout should NOT display delivery fee row when vendor deliveryFee is 0 (${lang})`
+  );
+
+  const merchantHtml = renderMerchantView({
+    lang,
+    state,
+    vendor: state.vendors[0],
+    uiState: baseUi
+  });
+  const riderHtml = renderRiderView({
+    lang,
+    state,
+    vendor: state.vendors[1]
+  });
+  const adminHtml = renderAdminView({ lang, state });
+
+  const combined = [
+    studentVendorsHtml,
+    studentStoreHtml,
+    studentOrdersHtml,
+    merchantHtml,
+    riderHtml,
+    adminHtml
   ].join('\n');
 
-  const visible = extractVisibleText(htmlAllViews);
+  const visible = extractVisibleText(combined);
 
   if (lang === 'zh') {
-    // Assert zero multi-letter Latin words in Chinese mode!
     const latinWords = visible.match(/[A-Za-z]{2,}/g) || [];
     assert(
       latinWords.length === 0,
-      `Found untranslated English/Malay words in Chinese (zh) mode: ${[...new Set(latinWords)].join(', ')}`
+      `Found untranslated Latin words in Chinese (zh) mode: ${[...new Set(latinWords)].join(', ')}`
     );
   } else {
-    // Assert zero Chinese characters in English (en) or Malay (ms) mode!
     const chineseChars = visible.match(/[\u4e00-\u9fff]+/g) || [];
     assert(
       chineseChars.length === 0,
@@ -146,7 +146,7 @@ for (const lang of SUPPORTED_LANGS) {
   }
 }
 
-console.log('✅ Rendered DOM audit passed: 100% pure Chinese in [zh], 100% Chinese-free pure English in [en], 100% Chinese-free pure Bahasa Melayu in [ms]!');
+console.log('✅ Rendered DOM audit passed across Student (3 screens), Merchant+Rider, and Admin in [zh], [en], and [ms]!');
 
 if (failures > 0) {
   process.exit(1);

@@ -1,10 +1,7 @@
-// Merchant Management Portal:
-// - Live Incoming Order Call Board & Auto Kitchen Dish Tally (replaces manual WhatsApp chat counting)
-// - Store Operating Mode Toggle: Daily Rotating Menu (with Cutoff Time) vs Fixed Cash-on-Delivery (No Cutoff)
-// - Smart Daily Menu Builder with Past-Dish Autocomplete Dropdown + Visible Saved Dish History Vault
-// - Store Best-Selling Dishes Analytics & One-Click Group Announcement Generator
+// Store-Isolated Merchant Kitchen & Menu Management View (inside merchant.html)
+// Strictly scoped to the authenticated vendor (loggedVendorId) — cannot view or modify other vendors!
 
-import { CAMPUS_SPOTS } from '../seed-data.js';
+import { getCampusSpots } from '../seed-data.js';
 import { translate, localizeField, formatMoney } from '../i18n.js';
 
 function esc(str) {
@@ -27,11 +24,8 @@ function getStatusBadgeLabel(lang, status) {
   return translate(lang, map[status] || 'statusPending');
 }
 
-export function renderMerchantView({ lang, state, uiState }) {
-  const vendor =
-    state.vendors.find((v) => v.id === uiState.merchantVendorId) ||
-    state.vendors[0];
-
+export function renderMerchantView({ lang, state, vendor, uiState }) {
+  const spots = getCampusSpots(state);
   const vendorOrders = state.orders.filter((o) => o.vendorId === vendor.id);
   const totalRevenue = vendorOrders.reduce((s, o) => s + Number(o.total || 0), 0);
   const pendingCount = vendorOrders.filter((o) => o.status === 'pending' || o.status === 'preparing').length;
@@ -53,7 +47,7 @@ export function renderMerchantView({ lang, state, uiState }) {
   }
   const tallyItems = Array.from(tallyMap.values());
 
-  // Autocomplete matching against Saved Dish History Vault (matches across ZH, EN, and MS!)
+  // Smart Past-Dish Autocomplete matching across ZH, EN, and MS
   const query = (uiState.dishSearchInput || '').trim().toLowerCase();
   const matchedVaultDishes = vendor.dishVault.filter((d) => {
     if (!query) return true;
@@ -62,23 +56,20 @@ export function renderMerchantView({ lang, state, uiState }) {
       (d.name.en || '').toLowerCase().includes(query) ||
       (d.name.ms || '').toLowerCase().includes(query)
     );
-  }).sort((a, b) => Number(a.activeToday) - Number(b.activeToday)); // Show saved inactive dishes first!
+  }).sort((a, b) => Number(a.activeToday) - Number(b.activeToday));
 
   const activeTodayDishes = vendor.dishVault.filter((d) => d.activeToday);
   const maxSold = Math.max(1, ...sortedVault.map((d) => d.soldCount || 1));
 
   return `
-    <!-- Store Switcher & Quick Group Announcement Header -->
+    <!-- Store Banner & Quick Group Announcement Button -->
     <section class="section-card" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.85rem;">
-      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.65rem;">
-        <strong>👨‍🍳 ${esc(translate(lang, 'merchantSelectLabel'))}</strong>
-        <select class="form-control" style="width:auto; min-width:270px; font-weight:700;" data-bind="merchantVendorId">
-          ${state.vendors.map((v) => `
-            <option value="${esc(v.id)}" ${v.id === vendor.id ? 'selected' : ''}>
-              ${esc(v.emoji)} ${esc(localizeField(lang, v.name))}
-            </option>
-          `).join('')}
-        </select>
+      <div class="vendor-head" style="align-items:center;">
+        <div class="vendor-emoji">${esc(vendor.emoji)}</div>
+        <div>
+          <h2 style="font-size:1.15rem; font-weight:800;">${esc(localizeField(lang, vendor.name))}</h2>
+          <div class="vendor-cat">${esc(localizeField(lang, vendor.categoryTag))}</div>
+        </div>
       </div>
       <button class="btn-orange" data-action="open-wa-share">
         📢 ${esc(translate(lang, 'merchantShareWaBtn'))}
@@ -107,15 +98,13 @@ export function renderMerchantView({ lang, state, uiState }) {
       </div>
     </div>
 
-    <!-- Live Incoming Order Call Board + Store Cutoff Config -->
+    <!-- Live Incoming Order Call Board + Store Settings (Cutoff & Optional Delivery Fee) -->
     <div class="merchant-two-col" style="margin-bottom: 1.35rem;">
-      <!-- Left: Live Order Call Board -->
       <section class="section-card" style="margin-bottom:0;">
         <div class="section-head">
           <h2>🔔 ${esc(translate(lang, 'merchantLiveOrdersTitle'))}</h2>
         </div>
 
-        <!-- Auto Kitchen Tally Strip -->
         <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:0.75rem; margin-bottom:1rem;">
           <div style="font-size:0.82rem; font-weight:800; color:#92400e; margin-bottom:0.35rem;">
             🍳 ${esc(translate(lang, 'merchantTallyTitle'))}
@@ -136,7 +125,7 @@ export function renderMerchantView({ lang, state, uiState }) {
         ${vendorOrders.length === 0 ? `
           <p class="section-sub">${esc(translate(lang, 'merchantNoOrders'))}</p>
         ` : vendorOrders.map((ord) => {
-          const spot = CAMPUS_SPOTS.find((s) => s.id === ord.spotId) || CAMPUS_SPOTS[0];
+          const spot = spots.find((s) => s.id === ord.spotId) || spots[0];
           return `
             <div class="order-track-card" style="padding:0.95rem;">
               <div class="order-track-head">
@@ -172,7 +161,9 @@ export function renderMerchantView({ lang, state, uiState }) {
                   </button>
                 ` : ''}
                 ${ord.status === 'ready_pickup' ? `
-                  <span style="font-size:0.8rem; color:#6d28d9; font-weight:700;">🛵 ${esc(translate(lang, 'merchantWaitingRiderHint'))}</span>
+                  <button class="btn-primary btn-sm" data-action="switch-merchant-tab" data-tab="delivery">
+                    🛵 ${esc(translate(lang, 'merchantTabDelivery'))} →
+                  </button>
                 ` : ''}
                 ${ord.status === 'delivering' ? `
                   <span style="font-size:0.8rem; color:#15803d; font-weight:700;">🛰️ ${esc(translate(lang, 'merchantDeliveringHint', { pct: ord.riderProgress }))}</span>
@@ -189,7 +180,7 @@ export function renderMerchantView({ lang, state, uiState }) {
         }).join('')}
       </section>
 
-      <!-- Right: Store Mode (Daily Cutoff vs Fixed COD) + Best-Seller Analytics -->
+      <!-- Right: Store Mode, Cutoff Time & Optional Delivery Fee -->
       <div style="display:grid; gap:1.2rem;">
         <section class="section-card" style="margin-bottom:0;">
           <div class="section-head">
@@ -211,13 +202,25 @@ export function renderMerchantView({ lang, state, uiState }) {
           ${vendor.mode === 'daily_cutoff' ? `
             <div class="form-group">
               <label for="m-cutoff-time">${esc(translate(lang, 'merchantCutoffInputLabel'))}</label>
-              <input id="m-cutoff-time" type="time" class="form-control" value="${esc(vendor.cutoffTime || '17:30')}" />
+              <input id="m-cutoff-time" type="time" class="form-control" value="${esc(vendor.cutoffTime || '18:30')}" />
             </div>
           ` : `
             <div class="guard-alert" style="background:#ecfdf5; border-color:#86efac; color:#15803d;">
               ✓ ${esc(translate(lang, 'noCutoffNeeded'))}
             </div>
           `}
+
+          <div class="form-group">
+            <label for="m-delivery-fee">${esc(translate(lang, 'merchantOptionalFeeLabel'))}</label>
+            <input
+              id="m-delivery-fee"
+              type="number"
+              min="0"
+              step="0.50"
+              class="form-control"
+              value="${Number(vendor.deliveryFee || 0) > 0 ? esc(vendor.deliveryFee) : '0'}"
+            />
+          </div>
 
           <div class="form-group">
             <label for="m-schedule-note">${esc(translate(lang, 'merchantScheduleInputLabel'))}</label>
@@ -260,7 +263,6 @@ export function renderMerchantView({ lang, state, uiState }) {
       <p class="section-sub" style="margin-bottom:1.1rem;">${esc(translate(lang, 'merchantMenuMgrDesc'))}</p>
 
       <div class="merchant-two-col">
-        <!-- Left: Smart Add Dish Input with Past-Dish Autocomplete + Today's Active Menu -->
         <div>
           <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; padding:1rem; margin-bottom:1.15rem;">
             <div style="font-weight:800; margin-bottom:0.55rem;">✨ ${esc(translate(lang, 'merchantQuickAddTitle'))}</div>
@@ -316,7 +318,6 @@ export function renderMerchantView({ lang, state, uiState }) {
             </button>
           </div>
 
-          <!-- Today's Currently Active Menu -->
           <div style="font-weight:800; margin-bottom:0.65rem;">
             🟢 ${esc(translate(lang, 'merchantTodayActiveTitle'))} (${activeTodayDishes.length})
           </div>
@@ -333,7 +334,6 @@ export function renderMerchantView({ lang, state, uiState }) {
           `).join('')}
         </div>
 
-        <!-- Right: Permanently Visible Saved Dish History Vault -->
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:1rem;">
           <div style="font-weight:800; font-size:0.98rem; margin-bottom:0.2rem;">
             🗂️ ${esc(translate(lang, 'merchantVaultTitle'))}

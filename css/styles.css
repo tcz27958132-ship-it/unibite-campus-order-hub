@@ -882,6 +882,77 @@ button {
   border: 1px solid #cbd5e1;
 }
 
+.real-leaflet-container {
+  width: 100%;
+  height: 310px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  z-index: 10;
+  background: #e2e8f0;
+}
+
+.custom-pin-icon {
+  background: transparent;
+  border: none;
+}
+
+.pin-bubble {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
+}
+
+.pin-vendor {
+  background: #0f172a;
+}
+
+.pin-dest {
+  background: #ef4444;
+}
+
+.pin-rider {
+  width: 40px;
+  height: 40px;
+  font-size: 19px;
+  background: #00a859;
+  box-shadow: 0 0 0 6px rgba(0, 168, 89, 0.28), 0 4px 12px rgba(15, 23, 42, 0.3);
+}
+
+/* Auth Gate Card for Separated Merchant & Admin Pages */
+.login-gate-wrap {
+  max-width: 480px;
+  margin: 3.5rem auto;
+  background: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: 1.8rem;
+  border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-md);
+}
+
+.back-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: #ffffff;
+  border: 1px solid var(--border-light);
+  color: var(--text-main);
+  font-weight: 700;
+  padding: 0.48rem 0.95rem;
+  border-radius: 999px;
+  margin-bottom: 1rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.back-nav-btn:hover {
+  background: #f1f5f9;
+}
+
 .campus-vector-svg {
   width: 100%;
   height: auto;

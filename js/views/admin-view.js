@@ -1,8 +1,9 @@
-// Order Call Center & Founder Master Console:
-// - Platform Revenue & Founder Commission Calculator (RM 0.50 / order side-hustle estimator)
-// - Campus-wide Best-Seller Food Analytics
-// - Student Phone Verification & Anti-No-Show Blacklist Registry
+// Founder Master Admin Console View (admin.html ONLY — Passcode Protected)
+// - Manage all onboarded campus vendors, assign Store Login PINs, add or remove vendors
+// - Switch active university campus real-street coordinates
+// - View campus-wide best-sellers, commission revenue & anti-no-show phone registry
 
+import { UNIVERSITY_PRESETS } from '../seed-data.js';
 import { translate, localizeField, formatMoney } from '../i18n.js';
 import { getGlobalBestSellers } from './student-view.js';
 
@@ -18,7 +19,6 @@ export function renderAdminView({ lang, state }) {
   const totalOrders = state.orders.length;
   const activeOrders = state.orders.filter((o) => o.status !== 'completed').length;
   const grossVolume = state.orders.reduce((s, o) => s + Number(o.total || 0), 0);
-  // Estimate historical orders from dish soldCount + live orders for realistic side-hustle projection
   const totalDishSales = state.vendors.reduce(
     (sum, v) => sum + v.dishVault.reduce((s2, d) => s2 + (d.soldCount || 0), 0),
     0
@@ -60,8 +60,107 @@ export function renderAdminView({ lang, state }) {
       </div>
     </div>
 
+    <!-- University Real-Map Campus Selector -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>🗺️ ${esc(translate(lang, 'adminCampusSelectCardTitle'))}</h2>
+      </div>
+      <div class="filter-pills" style="margin-bottom:0;">
+        ${UNIVERSITY_PRESETS.map((preset) => `
+          <button
+            class="filter-pill ${(state.activeCampusId || 'campus-um') === preset.id ? 'active' : ''}"
+            data-action="switch-campus-preset"
+            data-campus-id="${esc(preset.id)}"
+          >
+            📍 ${esc(localizeField(lang, preset.name))}
+          </button>
+        `).join('')}
+      </div>
+    </section>
+
+    <!-- Manage All Onboarded Vendors & Create New Vendor -->
+    <div class="merchant-two-col" style="margin-bottom:1.35rem;">
+      <section class="section-card" style="margin-bottom:0;">
+        <div class="section-head">
+          <h2>🏪 ${esc(translate(lang, 'adminManageVendorsTitle'))} (${state.vendors.length})</h2>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>${esc(translate(lang, 'adminColVendorName'))}</th>
+                <th>${esc(translate(lang, 'adminColVendorMode'))}</th>
+                <th>${esc(translate(lang, 'adminColVendorFee'))}</th>
+                <th>${esc(translate(lang, 'adminColVendorPin'))}</th>
+                <th>${esc(translate(lang, 'adminColAction'))}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${state.vendors.map((v) => `
+                <tr>
+                  <td><strong>${esc(v.emoji)} ${esc(localizeField(lang, v.name))}</strong></td>
+                  <td>
+                    <span class="tag ${v.mode === 'daily_cutoff' ? 'mode-daily' : 'mode-cod'}">
+                      ${esc(translate(lang, v.mode === 'daily_cutoff' ? 'badgeDailyMode' : 'badgeCodMode'))}
+                    </span>
+                  </td>
+                  <td>
+                    ${Number(v.deliveryFee || 0) > 0
+                      ? esc(formatMoney(lang, v.deliveryFee))
+                      : `<span style="color:#64748b;">${esc(translate(lang, 'noDeliveryFeeTag'))}</span>`
+                    }
+                  </td>
+                  <td><code>${esc(v.merchantPin || '1111')}</code></td>
+                  <td>
+                    ${state.vendors.length > 1 ? `
+                      <button class="btn-danger-outline btn-sm" data-action="delete-vendor" data-vendor-id="${esc(v.id)}">
+                        ${esc(translate(lang, 'adminDeleteVendorBtn'))}
+                      </button>
+                    ` : '—'}
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section-card" style="margin-bottom:0;">
+        <div class="section-head">
+          <h2>➕ ${esc(translate(lang, 'adminAddVendorTitle'))}</h2>
+        </div>
+
+        <div class="form-group" style="margin-top:0;">
+          <label for="new-v-name">${esc(translate(lang, 'adminVendorNameInput'))}</label>
+          <input id="new-v-name" type="text" class="form-control" />
+        </div>
+
+        <div class="form-group">
+          <label for="new-v-cat">${esc(translate(lang, 'adminVendorCategoryInput'))}</label>
+          <input id="new-v-cat" type="text" class="form-control" />
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 140px; gap:0.65rem;">
+          <div class="form-group">
+            <label for="new-v-mode">${esc(translate(lang, 'merchantModeSelectLabel'))}</label>
+            <select id="new-v-mode" class="form-control">
+              <option value="daily_cutoff">${esc(translate(lang, 'badgeDailyMode'))}</option>
+              <option value="cod_regular">${esc(translate(lang, 'badgeCodMode'))}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="new-v-pin">${esc(translate(lang, 'adminVendorPinInput'))}</label>
+            <input id="new-v-pin" type="text" class="form-control" value="5555" />
+          </div>
+        </div>
+
+        <button class="btn-primary btn-block" style="margin-top:0.95rem;" data-action="create-new-vendor">
+          + ${esc(translate(lang, 'adminCreateVendorBtn'))}
+        </button>
+      </section>
+    </div>
+
     <div class="merchant-two-col">
-      <!-- Campus-wide Best-Seller Big Data -->
       <section class="section-card">
         <div class="section-head">
           <h2>🔥 ${esc(translate(lang, 'adminGlobalRankingTitle'))}</h2>
@@ -85,7 +184,6 @@ export function renderAdminView({ lang, state }) {
         }).join('')}
       </section>
 
-      <!-- Phone Binding & Anti-No-Show Risk Control Registry -->
       <section class="section-card">
         <div class="section-head">
           <h2>🛡️ ${esc(translate(lang, 'adminTrustRegistryTitle'))}</h2>

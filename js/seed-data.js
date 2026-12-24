@@ -1,121 +1,225 @@
-// 100% Trilingual (zh / en / ms) Campus Vendors, Saved Dish Vaults, Campus GPS Locations & Initial Live Orders
+// 100% Trilingual (zh / en / ms) Real-World Campus GPS Coordinates, University Presets,
+// Zero-Default-Delivery-Fee Vendors, Saved Dish History Vaults & Live Orders
 
-export const CAMPUS_SPOTS = [
+export const UNIVERSITY_PRESETS = [
   {
-    id: 'spot-hostel-a',
+    id: 'campus-um',
+    center: { lat: 3.1209, lng: 101.6538 },
     name: {
-      zh: '第一学生宿舍楼大厅',
-      en: 'Student Hostel Block A Lobby',
-      ms: 'Lobi Kolej Kediaman Blok A'
+      zh: '马来亚大学及周边校区',
+      en: 'Universiti Malaya Campus Area',
+      ms: 'Kawasan Kampus Universiti Malaya'
     },
-    shortName: {
-      zh: '第一宿舍楼',
-      en: 'Hostel Block A',
-      ms: 'Kolej Blok A'
-    },
-    x: 78,
-    y: 26,
-    lat: 3.1209,
-    lng: 101.6538
+    spots: [
+      {
+        id: 'spot-hostel-a',
+        lat: 3.1189,
+        lng: 101.6563,
+        name: { zh: '第一学生宿舍楼大厅', en: 'First Residential College Lobby', ms: 'Lobi Kolej Kediaman Pertama' }
+      },
+      {
+        id: 'spot-hostel-b',
+        lat: 3.1235,
+        lng: 101.6549,
+        name: { zh: '第二学生宿舍楼取餐架', en: 'Second Residential College Pickup Shelf', ms: 'Rak Makanan Kolej Kediaman Kedua' }
+      },
+      {
+        id: 'spot-hostel-c',
+        lat: 3.1268,
+        lng: 101.6512,
+        name: { zh: '第十二学生宿舍楼保安处', en: 'Twelfth Residential College Drop-off', ms: 'Kaunter Kolej Kediaman Ke-12' }
+      },
+      {
+        id: 'spot-library',
+        lat: 3.1206,
+        lng: 101.6534,
+        name: { zh: '中央图书馆正门休息区', en: 'Central Library Main Entrance', ms: 'Pintu Utama Perpustakaan Pusat' }
+      },
+      {
+        id: 'spot-eng',
+        lat: 3.1174,
+        lng: 101.6552,
+        name: { zh: '工程与计算机学院走廊', en: 'Faculty of Engineering Concourse', ms: 'Ruang Legar Fakulti Kejuruteraan' }
+      },
+      {
+        id: 'spot-guard',
+        lat: 3.1157,
+        lng: 101.6601,
+        name: { zh: '大学东门吉隆坡拱门外卖点', en: 'Main Campus Gate Pickup Point', ms: 'Titik Ambil Pintu Utama Kampus' }
+      }
+    ]
   },
   {
-    id: 'spot-hostel-b',
+    id: 'campus-utar-kampar',
+    center: { lat: 4.3394, lng: 101.1431 },
     name: {
-      zh: '第二学生宿舍楼取餐架',
-      en: 'Student Hostel Block B Pickup Shelf',
-      ms: 'Rak Makanan Kolej Kediaman Blok B'
+      zh: '金宝拉曼大学及新街场学生区',
+      en: 'Kampar University & Westlake Student Area',
+      ms: 'Kawasan Kampus Universiti Kampar & Westlake'
     },
-    shortName: {
-      zh: '第二宿舍楼',
-      en: 'Hostel Block B',
-      ms: 'Kolej Blok B'
-    },
-    x: 84,
-    y: 54,
-    lat: 3.1194,
-    lng: 101.6552
+    spots: [
+      {
+        id: 'spot-hostel-a',
+        lat: 4.3352,
+        lng: 101.1372,
+        name: { zh: '西湖学生别墅区一号保安亭', en: 'Westlake Student Villas Gate 1', ms: 'Pondok Pengawal 1 Vila Pelajar Westlake' }
+      },
+      {
+        id: 'spot-hostel-b',
+        lat: 4.3278,
+        lng: 101.1426,
+        name: { zh: '新街场学生公寓楼下大厅', en: 'Bandar Baru Student Residence Lobby', ms: 'Lobi Pangsapuri Pelajar Bandar Baru' }
+      },
+      {
+        id: 'spot-hostel-c',
+        lat: 4.3315,
+        lng: 101.1398,
+        name: { zh: '湖滨学生宿舍楼取餐处', en: 'Lakeside Student Hostel Drop-off', ms: 'Kaunter Asrama Pelajar Tepi Tasik' }
+      },
+      {
+        id: 'spot-library',
+        lat: 4.3388,
+        lng: 101.1436,
+        name: { zh: '大学主图书馆广场', en: 'University Main Library Plaza', ms: 'Dataran Perpustakaan Utama Universiti' }
+      },
+      {
+        id: 'spot-eng',
+        lat: 4.3412,
+        lng: 101.1405,
+        name: { zh: '工程与资讯科技大楼门口', en: 'Engineering & Computing Block Entrance', ms: 'Pintu Masuk Blok Kejuruteraan & Komputeran' }
+      },
+      {
+        id: 'spot-guard',
+        lat: 4.3364,
+        lng: 101.1442,
+        name: { zh: '大学南门学生巴士站旁', en: 'South Gate Student Bus Stop', ms: 'Hentian Bas Pelajar Pintu Selatan' }
+      }
+    ]
   },
   {
-    id: 'spot-hostel-c',
+    id: 'campus-sunway-taylors',
+    center: { lat: 3.0668, lng: 101.6067 },
     name: {
-      zh: '国际学生公寓南门',
-      en: 'International Residence South Entrance',
-      ms: 'Pintu Selatan Kediaman Antarabangsa'
+      zh: '双威与泰莱大学城校区',
+      en: 'Bandar Sunway & Subang University Hub',
+      ms: 'Hab Universiti Bandar Sunway & Subang'
     },
-    shortName: {
-      zh: '国际生公寓',
-      en: 'Intl Residence',
-      ms: 'Kediaman Antarabangsa'
-    },
-    x: 70,
-    y: 78,
-    lat: 3.1175,
-    lng: 101.6541
+    spots: [
+      {
+        id: 'spot-hostel-a',
+        lat: 3.0677,
+        lng: 101.6035,
+        name: { zh: '双威学生公寓大厅外卖架', en: 'Waterfront Student Residence Lobby', ms: 'Rak Makanan Lobi Kediaman Pelajar' }
+      },
+      {
+        id: 'spot-hostel-b',
+        lat: 3.0650,
+        lng: 101.6168,
+        name: { zh: '泰莱湖畔校区宿舍楼入口', en: 'Lakeside Campus Residence Entrance', ms: 'Pintu Masuk Asrama Kampus Tepi Tasik' }
+      },
+      {
+        id: 'spot-hostel-c',
+        lat: 3.0638,
+        lng: 101.6014,
+        name: { zh: '莫纳什学生公寓南侧门', en: 'South Residence Side Gate', ms: 'Pintu Sisi Kediaman Pelajar Selatan' }
+      },
+      {
+        id: 'spot-library',
+        lat: 3.0673,
+        lng: 101.6041,
+        name: { zh: '校园主教学楼与图书馆连廊', en: 'Campus Library Skybridge Concourse', ms: 'Ruang Legar Jejantas Perpustakaan' }
+      },
+      {
+        id: 'spot-eng',
+        lat: 3.0656,
+        lng: 101.6058,
+        name: { zh: '理工与商学院中庭取餐点', en: 'Science & Business Atrium Drop-off', ms: 'Titik Ambil Atrium Sains & Perniagaan' }
+      },
+      {
+        id: 'spot-guard',
+        lat: 3.0684,
+        lng: 101.6052,
+        name: { zh: '大学正门天桥下方保安亭', en: 'Canopy Walk Main Guardhouse', ms: 'Pondok Pengawal Utama Jejantas Kampus' }
+      }
+    ]
   },
   {
-    id: 'spot-library',
+    id: 'campus-usm',
+    center: { lat: 5.3559, lng: 100.3025 },
     name: {
-      zh: '中央图书馆侧门休息区',
-      en: 'Central Library Side Lounge',
-      ms: 'Ruang Rehat Pintu Sisi Perpustakaan Utama'
+      zh: '槟城理科大学主校区',
+      en: 'Universiti Sains Malaysia Penang Campus',
+      ms: 'Kampus Induk Universiti Sains Malaysia'
     },
-    shortName: {
-      zh: '中央图书馆',
-      en: 'Central Library',
-      ms: 'Perpustakaan Utama'
-    },
-    x: 50,
-    y: 44,
-    lat: 3.1201,
-    lng: 101.6519
-  },
-  {
-    id: 'spot-eng',
-    name: {
-      zh: '工程与计算机学院走廊',
-      en: 'Faculty of Engineering & Computing Concourse',
-      ms: 'Ruang Legar Fakulti Kejuruteraan & Komputeran'
-    },
-    shortName: {
-      zh: '工程学院楼',
-      en: 'Engineering Faculty',
-      ms: 'Fakulti Kejuruteraan'
-    },
-    x: 56,
-    y: 16,
-    lat: 3.1221,
-    lng: 101.6523
-  },
-  {
-    id: 'spot-guard',
-    name: {
-      zh: '大学北门保安亭外卖台',
-      en: 'North Gate Guardhouse Delivery Counter',
-      ms: 'Kaunter Penghantaran Pondok Pengawal Pintu Utara'
-    },
-    shortName: {
-      zh: '北门保安亭',
-      en: 'North Gate',
-      ms: 'Pintu Utara'
-    },
-    x: 34,
-    y: 18,
-    lat: 3.1230,
-    lng: 101.6501
+    spots: [
+      {
+        id: 'spot-hostel-a',
+        lat: 5.3581,
+        lng: 100.2994,
+        name: { zh: '第一学生宿舍村大厅', en: 'Desasiswa Restu Hostel Lobby', ms: 'Lobi Desasiswa Restu' }
+      },
+      {
+        id: 'spot-hostel-b',
+        lat: 5.3547,
+        lng: 100.3054,
+        name: { zh: '第二学生宿舍村取餐台', en: 'Desasiswa Bakti Fajar Counter', ms: 'Kaunter Makanan Desasiswa Bakti Fajar' }
+      },
+      {
+        id: 'spot-hostel-c',
+        lat: 5.3532,
+        lng: 100.2982,
+        name: { zh: '西区学生公寓保安亭', en: 'Tekun Hostel Guardhouse', ms: 'Pondok Pengawal Desasiswa Tekun' }
+      },
+      {
+        id: 'spot-library',
+        lat: 5.3568,
+        lng: 100.3018,
+        name: { zh: '主图书馆前广场休息处', en: 'Hamzah Sendut Library Forecourt', ms: 'Dataran Perpustakaan Hamzah Sendut' }
+      },
+      {
+        id: 'spot-eng',
+        lat: 5.3552,
+        lng: 100.3037,
+        name: { zh: '计算机科学学院门口', en: 'School of Computer Sciences Entrance', ms: 'Pintu Masuk Pusat Pengajian Sains Komputer' }
+      },
+      {
+        id: 'spot-guard',
+        lat: 5.3596,
+        lng: 100.3046,
+        name: { zh: '双溪赖校门外卖交接点', en: 'Sungai Dua Gate Pickup Point', ms: 'Titik Ambil Pintu Sungai Dua' }
+      }
+    ]
   }
 ];
 
+export function getCampusSpots(state) {
+  const presetId = (state && state.activeCampusId) || 'campus-um';
+  const preset = UNIVERSITY_PRESETS.find((p) => p.id === presetId) || UNIVERSITY_PRESETS[0];
+  return preset.spots;
+}
+
+export function getCampusCenter(state) {
+  const presetId = (state && state.activeCampusId) || 'campus-um';
+  const preset = UNIVERSITY_PRESETS.find((p) => p.id === presetId) || UNIVERSITY_PRESETS[0];
+  return preset.center;
+}
+
 export function createInitialState() {
   return {
+    activeCampusId: 'campus-um',
+    founderAdminPin: '9999',
+
     vendors: [
       {
         id: 'v-uncle-lim',
         emoji: '🍱',
-        mode: 'daily_cutoff', // daily changing menu with cutoff time & historical dish vault
+        merchantPin: '1111',
+        mode: 'daily_cutoff',
         halal: false,
-        cutoffTime: '17:30', // Late afternoon cutoff so it stays open for afternoon/evening testing
-        deliveryFee: 0,
-        kitchenCoords: { x: 18, y: 64 },
+        cutoffTime: '18:30',
+        deliveryFee: 0, // NO delivery fee by default unless explicitly set > 0 by merchant!
+        kitchenLat: 3.1142,
+        kitchenLng: 101.6634,
         name: {
           zh: '阿林叔每日家常便当（原三号宿舍外卖群）',
           en: 'Uncle Lim Daily Home Bento (Ex-Hostel 3 Group)',
@@ -127,16 +231,15 @@ export function createInitialState() {
           ms: 'Set Lauk Masakan Cina Bertukar Setiap Hari'
         },
         scheduleNote: {
-          zh: '每日截单后统一现炒，18:00 准时分批送达各宿舍楼',
-          en: 'Cooked fresh right after cutoff, batch delivered to hostels at 18:00',
-          ms: 'Dimasak segar selepas masa tutup, dihantar ke semua asrama pada 18:00'
+          zh: '每日截单后统一现炒，准时分批送达各宿舍楼',
+          en: 'Cooked fresh right after cutoff, batch delivered straight to hostels',
+          ms: 'Dimasak segar selepas masa tutup, dihantar terus ke semua asrama'
         },
         riderName: {
-          zh: '志豪（校园专线骑手）',
-          en: 'Zhi Hao (Campus Express Rider)',
-          ms: 'Zhi Hao (Penghantar Ekspres Kampus)'
+          zh: '志豪（本店配送员）',
+          en: 'Zhi Hao (Store Rider)',
+          ms: 'Zhi Hao (Penghantar Kedai)'
         },
-        // Saved Dish Vault: includes BOTH active dishes today AND historical dishes previously cooked!
         dishVault: [
           {
             id: 'd-lim-1',
@@ -194,7 +297,7 @@ export function createInitialState() {
             emoji: '🍍',
             price: 9.00,
             soldCount: 94,
-            activeToday: false, // Saved in Historical Dish Vault for 1-click re-add or autocomplete!
+            activeToday: false,
             name: {
               zh: '酸甜菠萝咕咾肉饭',
               en: 'Sweet & Sour Pineapple Crispy Meat Rice',
@@ -211,7 +314,7 @@ export function createInitialState() {
             emoji: '🧈',
             price: 9.50,
             soldCount: 141,
-            activeToday: false, // Saved in Historical Dish Vault!
+            activeToday: false,
             name: {
               zh: '奶香咖喱叶湿奶油鸡饭',
               en: 'Creamy Curry-Leaf Butter Milk Chicken Rice',
@@ -228,7 +331,7 @@ export function createInitialState() {
             emoji: '🥦',
             price: 7.50,
             soldCount: 73,
-            activeToday: false, // Saved in Historical Dish Vault!
+            activeToday: false,
             name: {
               zh: '蒜香蚝油西兰花香菇滑鸡饭',
               en: 'Garlic Oyster Broccoli & Mushroom Chicken Rice',
@@ -239,23 +342,6 @@ export function createInitialState() {
               en: 'Healthy stir-fried broccoli florets, shiitake mushrooms & tender sliced chicken',
               ms: 'Brokoli segar dimasak bersama cendawan shiitake dan hirisan ayam lembut kurang minyak'
             }
-          },
-          {
-            id: 'd-lim-7',
-            emoji: '🍳',
-            price: 8.20,
-            soldCount: 89,
-            activeToday: false, // Saved in Historical Dish Vault!
-            name: {
-              zh: '古早味梅菜扣肉卤蛋饭',
-              en: 'Traditional Preserved Vegetable Braised Belly Rice',
-              ms: 'Nasi Daging Perut Rebus Sayur Masin Tradisional'
-            },
-            desc: {
-              zh: '慢火焖煮入味梅菜配秘制五香卤蛋',
-              en: 'Slow-braised savory preserved greens & tender meat served with five-spice egg',
-              ms: 'Dimasak perlahan penuh perisa dengan sayur masin manis serta telur herba lima rempah'
-            }
           }
         ]
       },
@@ -263,11 +349,13 @@ export function createInitialState() {
       {
         id: 'v-raja-banana-leaf',
         emoji: '🍛',
-        mode: 'cod_regular', // All-day COD vendor — NO cutoff time restriction needed!
+        merchantPin: '2222',
+        mode: 'cod_regular',
         halal: true,
         cutoffTime: '',
-        deliveryFee: 1.00,
-        kitchenCoords: { x: 16, y: 34 },
+        deliveryFee: 0, // Zero delivery fee by default!
+        kitchenLat: 3.1128,
+        kitchenLng: 101.6485,
         name: {
           zh: '拉惹印度香蕉叶咖喱屋（全天货到付款）',
           en: 'Raja Indian Banana Leaf & Curry House (All-Day Cash on Delivery)',
@@ -284,9 +372,9 @@ export function createInitialState() {
           ms: '11:00 - 22:30 penghantaran terus (~25 minit ke asrama), Bayar Waktu Terima'
         },
         riderName: {
-          zh: '古玛（南区专送员）',
-          en: 'Kumar (South Zone Rider)',
-          ms: 'Kumar (Penghantar Zon Selatan)'
+          zh: '古玛（本店专送员）',
+          en: 'Kumar (Store Rider)',
+          ms: 'Kumar (Penghantar Kedai)'
         },
         dishVault: [
           {
@@ -363,11 +451,13 @@ export function createInitialState() {
       {
         id: 'v-makcik-sari',
         emoji: '🥥',
+        merchantPin: '3333',
         mode: 'daily_cutoff',
         halal: true,
-        cutoffTime: '18:30',
+        cutoffTime: '19:00',
         deliveryFee: 0,
-        kitchenCoords: { x: 24, y: 82 },
+        kitchenLat: 3.1282,
+        kitchenLng: 101.6478,
         name: {
           zh: '莎丽阿姨椰浆饭与脆皮炸鸡（每日截单群）',
           en: 'Mak Cik Sari Coconut Rice & Crispy Chicken (Daily Batch Group)',
@@ -379,14 +469,14 @@ export function createInitialState() {
           ms: 'Nasi Lemak Tradisional & Sambal Tumis Air Tangan'
         },
         scheduleNote: {
-          zh: '晚餐团 18:30 截单，19:00 统一配送至各学院与宿舍区',
-          en: 'Dinner batch closes at 18:30, delivered across faculties & hostels at 19:00',
-          ms: 'Sesi makan malam tutup 18:30, dihantar ke semua fakulti & kolej pada 19:00'
+          zh: '晚餐团 19:00 截单，19:30 统一配送至各学院与宿舍区',
+          en: 'Dinner batch closes at 19:00, delivered across faculties & hostels at 19:30',
+          ms: 'Sesi makan malam tutup 19:00, dihantar ke semua fakulti & kolej pada 19:30'
         },
         riderName: {
-          zh: '哈金（校园摩哆骑士）',
-          en: 'Hakim (Campus Motor Rider)',
-          ms: 'Hakim (Penghantar Motosikal Kampus)'
+          zh: '哈金（本店摩哆骑士）',
+          en: 'Hakim (Store Rider)',
+          ms: 'Hakim (Penghantar Kedai)'
         },
         dishVault: [
           {
@@ -428,7 +518,7 @@ export function createInitialState() {
             emoji: '🥩',
             price: 11.00,
             soldCount: 109,
-            activeToday: false, // Saved in Historical Vault!
+            activeToday: false,
             name: {
               zh: '巴东慢炖仁当牛肉椰浆饭',
               en: 'Slow-Simmered Rendang Beef Coconut Rice',
@@ -446,11 +536,13 @@ export function createInitialState() {
       {
         id: 'v-starlight-cod',
         emoji: '🧋',
+        merchantPin: '4444',
         mode: 'cod_regular',
         halal: true,
         cutoffTime: '',
-        deliveryFee: 1.50,
-        kitchenCoords: { x: 30, y: 50 },
+        deliveryFee: 0,
+        kitchenLat: 3.1162,
+        kitchenLng: 101.6645,
         name: {
           zh: '星光校园奶茶与宵夜炸物（固定时段货到付款）',
           en: 'Starlight Bubble Tea & Night Snacks (Fixed-Hour Cash on Delivery)',
@@ -467,9 +559,9 @@ export function createInitialState() {
           ms: 'Dibuka 14:00 - 23:45 setiap hari, penghantaran setiap 30 minit terus ke asrama'
         },
         riderName: {
-          zh: '俊杰（夜班快送员）',
-          en: 'Jun Jie (Night Shift Runner)',
-          ms: 'Jun Jie (Penghantar Syif Malam)'
+          zh: '俊杰（本店夜班专送）',
+          en: 'Jun Jie (Store Runner)',
+          ms: 'Jun Jie (Penghantar Kedai)'
         },
         dishVault: [
           {
@@ -510,16 +602,11 @@ export function createInitialState() {
       }
     ],
 
-    // Verified student profiles & anti-no-show trust registry
     users: [
       {
         uid: 'google-uid-student-demo',
         authType: 'google',
-        name: {
-          zh: '林伟杰同学',
-          en: 'Wei Jie Lim',
-          ms: 'Wei Jie Lim'
-        },
+        name: { zh: '林伟杰同学', en: 'Wei Jie Lim', ms: 'Wei Jie Lim' },
         phone: '012-8893412',
         phoneVerified: true,
         defaultSpotId: 'spot-hostel-a',
@@ -529,11 +616,7 @@ export function createInitialState() {
       {
         uid: 'google-uid-aisyah',
         authType: 'google',
-        name: {
-          zh: '艾莎同学',
-          en: 'Nurul Aisyah',
-          ms: 'Nurul Aisyah'
-        },
+        name: { zh: '艾莎同学', en: 'Nurul Aisyah', ms: 'Nurul Aisyah' },
         phone: '017-4429103',
         phoneVerified: true,
         defaultSpotId: 'spot-library',
@@ -543,11 +626,7 @@ export function createInitialState() {
       {
         uid: 'google-uid-rajesh',
         authType: 'google',
-        name: {
-          zh: '拉杰什同学',
-          en: 'Rajeshwar Nair',
-          ms: 'Rajeshwar Nair'
-        },
+        name: { zh: '拉杰什同学', en: 'Rajeshwar Nair', ms: 'Rajeshwar Nair' },
         phone: '016-5501928',
         phoneVerified: true,
         defaultSpotId: 'spot-eng',
@@ -556,17 +635,12 @@ export function createInitialState() {
       }
     ],
 
-    // Pre-seeded realistic live orders across stages so the user can test every stage immediately
     orders: [
       {
         id: '2081',
         pin: '4829',
         studentUid: 'google-uid-student-demo',
-        studentName: {
-          zh: '林伟杰同学',
-          en: 'Wei Jie Lim',
-          ms: 'Wei Jie Lim'
-        },
+        studentName: { zh: '林伟杰同学', en: 'Wei Jie Lim', ms: 'Wei Jie Lim' },
         studentPhone: '012-8893412',
         studentTrust: 100,
         vendorId: 'v-raja-banana-leaf',
@@ -576,9 +650,9 @@ export function createInitialState() {
           ms: 'Restoran Daun Pisang & Kari India Raja (Bayar Waktu Terima)'
         },
         riderName: {
-          zh: '古玛（南区专送员）',
-          en: 'Kumar (South Zone Rider)',
-          ms: 'Kumar (Penghantar Zon Selatan)'
+          zh: '古玛（本店专送员）',
+          en: 'Kumar (Store Rider)',
+          ms: 'Kumar (Penghantar Kedai)'
         },
         spotId: 'spot-hostel-a',
         paymentMethod: 'cod_cash',
@@ -610,24 +684,23 @@ export function createInitialState() {
           }
         ],
         subtotal: 14.00,
-        deliveryFee: 1.00,
-        total: 15.00,
-        status: 'delivering', // Live on the Campus GPS Map right now!
-        riderProgress: 64, // 64% along route from kitchen to Hostel A
+        deliveryFee: 0,
+        total: 14.00,
+        status: 'delivering',
+        riderProgress: 64,
+        riderLat: 3.1167,
+        riderLng: 101.6535,
+        usingRealGps: false,
         lastGpsTimestamp: Date.now() - 4000,
         deliveryProof: null,
         studentMarkedPaid: false,
-        createdAt: '13:35'
+        createdAt: '16:50'
       },
       {
         id: '2080',
         pin: '7315',
         studentUid: 'google-uid-student-demo',
-        studentName: {
-          zh: '林伟杰同学',
-          en: 'Wei Jie Lim',
-          ms: 'Wei Jie Lim'
-        },
+        studentName: { zh: '林伟杰同学', en: 'Wei Jie Lim', ms: 'Wei Jie Lim' },
         studentPhone: '012-8893412',
         studentTrust: 100,
         vendorId: 'v-uncle-lim',
@@ -637,9 +710,9 @@ export function createInitialState() {
           ms: 'Set Masakan Rumah Harian Pak Cik Lim (Kumpulan Asrama 3)'
         },
         riderName: {
-          zh: '志豪（校园专线骑手）',
-          en: 'Zhi Hao (Campus Express Rider)',
-          ms: 'Zhi Hao (Penghantar Ekspres Kampus)'
+          zh: '志豪（本店配送员）',
+          en: 'Zhi Hao (Store Rider)',
+          ms: 'Zhi Hao (Penghantar Kedai)'
         },
         spotId: 'spot-hostel-b',
         paymentMethod: 'qr_wallet',
@@ -663,63 +736,15 @@ export function createInitialState() {
         subtotal: 9.50,
         deliveryFee: 0,
         total: 9.50,
-        status: 'ready_pickup', // Packed & ready, waiting for rider to start delivery!
+        status: 'ready_pickup',
         riderProgress: 0,
+        riderLat: 3.1142,
+        riderLng: 101.6634,
+        usingRealGps: false,
         lastGpsTimestamp: Date.now() - 25000,
         deliveryProof: null,
         studentMarkedPaid: false,
-        createdAt: '13:22'
-      },
-      {
-        id: '2079',
-        pin: '9104',
-        studentUid: 'google-uid-aisyah',
-        studentName: {
-          zh: '艾莎同学',
-          en: 'Nurul Aisyah',
-          ms: 'Nurul Aisyah'
-        },
-        studentPhone: '017-4429103',
-        studentTrust: 105,
-        vendorId: 'v-makcik-sari',
-        vendorName: {
-          zh: '莎丽阿姨椰浆饭与脆皮炸鸡（每日截单群）',
-          en: 'Mak Cik Sari Coconut Rice & Crispy Chicken (Daily Batch Group)',
-          ms: 'Nasi Lemak & Ayam Goreng Rangup Mak Cik Sari (Kumpulan Sesi Harian)'
-        },
-        riderName: {
-          zh: '哈金（校园摩哆骑士）',
-          en: 'Hakim (Campus Motor Rider)',
-          ms: 'Hakim (Penghantar Motosikal Kampus)'
-        },
-        spotId: 'spot-library',
-        paymentMethod: 'cod_cash',
-        note: {
-          zh: '辣酱另外打包',
-          en: 'Pack chili sambal separately please',
-          ms: 'Asingkan sambal pedas'
-        },
-        items: [
-          {
-            dishId: 'd-sari-1',
-            qty: 2,
-            price: 8.90,
-            name: {
-              zh: '脆皮砸碎辣炸鸡椰浆饭',
-              en: 'Smashed Crispy Chili Chicken Coconut Rice',
-              ms: 'Nasi Lemak Ayam Goreng Rangup Sambal Gesek'
-            }
-          }
-        ],
-        subtotal: 17.80,
-        deliveryFee: 0,
-        total: 17.80,
-        status: 'preparing',
-        riderProgress: 0,
-        lastGpsTimestamp: Date.now() - 60000,
-        deliveryProof: null,
-        studentMarkedPaid: false,
-        createdAt: '13:18'
+        createdAt: '16:42'
       }
     ]
   };
