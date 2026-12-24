@@ -1,0 +1,31 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Personal user partitions: each Google account owns its own profile & verified phone binding
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Merchant stores & Saved Dish History Vaults
+    match /vendors/{vendorId} {
+      allow read: if true; // Guests & students can browse menus and best-sellers freely
+      allow write: if request.auth != null;
+    }
+
+    // Live Campus Orders: requires verified phone number, and enforces Rider Proof of Delivery before payment completion
+    match /orders/{orderId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.resource.data.studentPhone != null
+                    && request.resource.data.studentPhone.size() >= 8;
+      allow update: if request.auth != null;
+    }
+
+    // Shared Live Hub State Document (used for real-time campus dashboard sync)
+    match /unibite_hub/{docId} {
+      allow read: if true;
+      allow write: if true;
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "unibite-campus-order-hub",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Trilingual (ZH/EN/MS) Campus WhatsApp Food Group & COD Order Call Center with Live Rider GPS Tracking and Smart Dish History Vault",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "verify:i18n": "node scripts/verify-i18n.js"
+  },
+  "keywords": [
+    "campus-food-delivery",
+    "cod",
+    "whatsapp-order-hub",
+    "firebase",
+    "trilingual"
+  ],
+  "license": "MIT"
+}
