@@ -1,34 +1,33 @@
-// Separated Merchant & Rider Unified Workspace Controller (merchant.html)
-// - Protected by Store Login PIN so students CANNOT tamper with menus or orders
-// - Unifies Kitchen Orders/Menu Management + Store Delivery Rider GPS/Check-in on ONE dedicated staff page
+// Merchant Portal Controller (merchant.html)
+// - Default Language: Bahasa Melayu ('ms'), switchable to 'zh' & 'en'
+// - 1 Google Account = 1 Store Document (`unibite_hub/merchant_<uid>`)
+// - Includes Payment QR Upload, Dedicated Rider Dispatch Link, and Free Tesseract.js Camera/Image OCR Menu Scanner!
 
-import { getCampusSpots } from './seed-data.js';
-import { translate, localizeField, formatMoney, buildTrilingualText, SUPPORTED_LANGS } from './i18n.js';
+import { translate, localizeField, formatMoney, buildTrilingualText, SUPPORTED_LANGS, DEFAULT_USER_LANG } from './i18n.js';
 import { cloudStore } from './cloud-store.js';
 import { renderMerchantView } from './views/merchant-view.js';
-import { renderRiderView } from './views/rider-view.js';
-import { mountAllLiveMaps, interpolateGps } from './campus-map.js';
+import { compressImageFile, parseMenuTextLines } from './image-utils.js';
 
-const LANG_KEY = 'unibite_lang_v1';
-const MERCHANT_AUTH_KEY = 'unibite_merchant_logged_v2';
+const LANG_KEY = 'unibite_user_lang_v3';
 
 const uiState = {
   lang: SUPPORTED_LANGS.includes(localStorage.getItem(LANG_KEY))
     ? localStorage.getItem(LANG_KEY)
-    : 'zh',
-  loggedVendorId: sessionStorage.getItem(MERCHANT_AUTH_KEY) || null,
-  selectedLoginVendorId: 'v-uncle-lim',
-  workspaceTab: 'kitchen', // 'kitchen' | 'delivery'
+    : DEFAULT_USER_LANG,
   dishSearchInput: '',
   showDishAutocomplete: false,
-  newDishPrice: '8.80',
+  newDishPrice: '8.50',
   newDishDesc: '',
-  showWaModal: false
+  pendingQrDataUrl: null,
+  setupQrDataUrl: '',
+  showWaModal: false,
+  showScanModal: false,
+  ocrProgressPct: null,
+  scanRawText: '',
+  scannedItems: [],
+  previewModalImage: null,
+  authErrorHint: false
 };
-
-// Active geolocation watch handles per order
-const geoWatchIds = new Map();
-const watchingOrderIds = new Set();
 
 function esc(str) {
   return String(str ?? '')
@@ -45,7 +44,18 @@ function showToast(message) {
   el.className = 'toast';
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 3400);
+  setTimeout(() => el.remove(), 3600);
+}
+
+function isLocalhostDev() {
+  return typeof window !== 'undefined' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
+}
+
+function buildRiderShareUrl(vendor) {
+  if (typeof window === 'undefined' || !vendor) return '';
+  const base = window.location.href.split('?')[0].replace(/merchant\.html$/i, 'rider.html');
+  const target = base.endsWith('rider.html') ? base : base.replace(/\/?$/, '/rider.html');
+  return `${target}?m=${encodeURIComponent(vendor.id)}&token=${encodeURIComponent(vendor.riderToken || '')}`;
 }
 
 function buildStudentDirectUrl(vendorId) {
@@ -55,73 +65,159 @@ function buildStudentDirectUrl(vendorId) {
   return `${root}?vendor=${encodeURIComponent(vendorId)}`;
 }
 
-function buildGroupAnnouncementText(lang, vendor) {
-  const active = vendor.dishVault.filter((d) => d.activeToday);
-  const directUrl = buildStudentDirectUrl(vendor.id);
-  const dishLines = active
-    .map((d, i) => `${i + 1}. ${d.emoji} ${localizeField(lang, d.name)} — ${formatMoney(lang, d.price)}`)
-    .join('\n');
-
-  if (lang === 'zh') {
-    const cutoffLine = vendor.mode === 'daily_cutoff'
-      ? `⏰ 今日截单时间：${vendor.cutoffTime}`
-      : `✅ 支持货到付款 · 在线直接点餐`;
-    return `【${localizeField(lang, vendor.name)} · 今日在线菜单】\n${cutoffLine}\n🚚 ${localizeField(lang, vendor.scheduleNote)}\n\n${dishLines}\n\n👉 点击下方本店直达链接立即下单并查看外送员实时地图位置：\n${directUrl}`;
-  }
-  if (lang === 'ms') {
-    const cutoffLine = vendor.mode === 'daily_cutoff'
-      ? `⏰ Masa Tutup Pesanan: ${vendor.cutoffTime}`
-      : `✅ Sokong Bayar Waktu Terima`;
-    return `[${localizeField(lang, vendor.name)} · Menu Hari Ini]\n${cutoffLine}\n🚚 ${localizeField(lang, vendor.scheduleNote)}\n\n${dishLines}\n\n👉 Pesan terus & pantau lokasi peta sebenar penghantar di pautan ini:\n${directUrl}`;
-  }
-  const cutoffLine = vendor.mode === 'daily_cutoff'
-    ? `⏰ Order Cutoff Today: ${vendor.cutoffTime}`
-    : `✅ Open for Cash-on-Delivery Orders`;
-  return `[${localizeField(lang, vendor.name)} · Today Menu]\n${cutoffLine}\n🚚 ${localizeField(lang, vendor.scheduleNote)}\n\n${dishLines}\n\n👉 Order directly & track live rider street location here:\n${directUrl}`;
-}
-
-function renderMerchantLoginGate(lang, state) {
+function renderGoogleLoginGate(lang) {
   return `
     <div class="login-gate-wrap">
       <div style="display:flex; align-items:center; gap:0.75rem; margin-bottom:0.85rem;">
         <div class="brand-logo">👨‍🍳</div>
-        <div>
-          <h2 style="font-size:1.2rem; font-weight:800;">${esc(translate(lang, 'merchantLoginTitle'))}</h2>
-        </div>
+        <h2 style="font-size:1.18rem; font-weight:800;">${esc(translate(lang, 'merchantAuthGateTitle'))}</h2>
       </div>
-      <p class="section-sub" style="margin-bottom:1.1rem;">${esc(translate(lang, 'merchantLoginDesc'))}</p>
+      <p class="section-sub" style="margin-bottom:1.2rem;">${esc(translate(lang, 'merchantAuthGateDesc'))}</p>
+
+      <button class="btn-primary btn-block" data-action="merchant-google-login">
+        🌐 ${esc(translate(lang, 'authGoogleActionBtn'))}
+      </button>
+
+      ${uiState.authErrorHint ? `
+        <div class="guard-alert" style="margin-top:0.9rem;">
+          ℹ️ ${esc(translate(lang, 'authDomainHelp'))}
+        </div>
+      ` : ''}
+
+      ${isLocalhostDev() ? `
+        <div style="margin-top:1.25rem; padding-top:1rem; border-top:1px dashed #cbd5e1;">
+          <div style="font-size:0.78rem; color:#64748b; margin-bottom:0.45rem;">${esc(translate(lang, 'devLocalLoginTitle'))}</div>
+          <div style="display:flex; gap:0.45rem;">
+            <input id="dev-merchant-email" type="email" class="form-control" placeholder="${esc(translate(lang, 'devLocalEmailPlaceholder'))}" />
+            <button class="btn-secondary btn-sm" style="white-space:nowrap;" data-action="dev-local-login">${esc(translate(lang, 'devLocalLoginBtn'))}</button>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderFirstTimeStoreSetup(lang, authUser) {
+  return `
+    <div class="login-gate-wrap" style="max-width:560px;">
+      <h2 style="font-size:1.22rem; font-weight:800; margin-bottom:0.45rem;">🏪 ${esc(translate(lang, 'merchantSetupTitle'))}</h2>
+      <p class="section-sub" style="margin-bottom:1rem;">${esc(translate(lang, 'merchantSetupDesc', { email: authUser.email }))}</p>
 
       <div class="form-group">
-        <label for="login-vendor-select">${esc(translate(lang, 'merchantSelectLabel'))}</label>
-        <select id="login-vendor-select" class="form-control" data-bind="selectedLoginVendorId">
-          ${state.vendors.map((v) => `
-            <option value="${esc(v.id)}" ${v.id === uiState.selectedLoginVendorId ? 'selected' : ''}>
-              ${esc(v.emoji)} ${esc(localizeField(lang, v.name))}
-            </option>
-          `).join('')}
+        <label for="setup-store-name">${esc(translate(lang, 'merchantStoreNameLabel'))}</label>
+        <input id="setup-store-name" type="text" class="form-control" placeholder="${esc(translate(lang, 'merchantStoreNamePlaceholder'))}" />
+      </div>
+
+      <div class="form-group">
+        <label for="setup-store-cat">${esc(translate(lang, 'merchantCategoryLabel'))}</label>
+        <input id="setup-store-cat" type="text" class="form-control" placeholder="${esc(translate(lang, 'merchantCategoryPlaceholder'))}" />
+      </div>
+
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:0.65rem;">
+        <div class="form-group">
+          <label for="setup-open-time">${esc(translate(lang, 'merchantOpenTimeLabel'))}</label>
+          <input id="setup-open-time" type="time" class="form-control" value="10:00" />
+        </div>
+        <div class="form-group">
+          <label for="setup-close-time">${esc(translate(lang, 'merchantCloseTimeLabel'))}</label>
+          <input id="setup-close-time" type="time" class="form-control" value="21:30" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="setup-halal">${esc(translate(lang, 'badgeHalal'))}</label>
+        <select id="setup-halal" class="form-control">
+          <option value="true">${esc(translate(lang, 'badgeHalal'))}</option>
+          <option value="false">${esc(translate(lang, 'badgeNonHalal'))}</option>
         </select>
       </div>
 
       <div class="form-group">
-        <label for="login-vendor-pin">${esc(translate(lang, 'merchantPinLabel'))}</label>
-        <input
-          id="login-vendor-pin"
-          type="password"
-          class="form-control"
-          placeholder="${esc(translate(lang, 'merchantPinPlaceholder'))}"
-        />
+        <label for="setup-qr-file">${esc(translate(lang, 'merchantQrUploadLabel'))}</label>
+        <input id="setup-qr-file" type="file" accept="image/*" class="form-control" data-action="upload-setup-qr" />
+        ${uiState.setupQrDataUrl ? `
+          <div class="qr-preview-box">
+            <img src="${esc(uiState.setupQrDataUrl)}" alt="QR Preview" />
+          </div>
+        ` : ''}
       </div>
 
-      <button class="btn-primary btn-block" style="margin-top:1.15rem;" data-action="merchant-login-submit">
-        🔐 ${esc(translate(lang, 'merchantLoginBtn'))}
+      <button class="btn-primary btn-block" style="margin-top:1.1rem;" data-action="create-my-bound-store">
+        ✅ ${esc(translate(lang, 'merchantCreateStoreBtn'))}
       </button>
+    </div>
+  `;
+}
+
+function renderScanMenuModal(lang) {
+  if (!uiState.showScanModal) return '';
+  return `
+    <div class="modal-backdrop" data-action="backdrop-close">
+      <div class="modal-card" style="max-width:640px;" onclick="event.stopPropagation()">
+        <div class="modal-head">
+          <h3>📷 ${esc(translate(lang, 'scanModalTitle'))}</h3>
+          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+        </div>
+        <p class="section-sub" style="margin-bottom:0.85rem;">${esc(translate(lang, 'scanModalDesc'))}</p>
+
+        <div class="form-group" style="margin-top:0;">
+          <label for="ocr-menu-file">${esc(translate(lang, 'scanUploadPhotoLabel'))}</label>
+          <input id="ocr-menu-file" type="file" accept="image/*" class="form-control" data-action="run-menu-ocr" />
+        </div>
+
+        ${uiState.ocrProgressPct !== null ? `
+          <div class="guard-alert" style="background:#ecfdf5; border-color:#86efac; color:#15803d;">
+            🔍 ${esc(translate(lang, 'scanOcrRunningText', { pct: uiState.ocrProgressPct }))}
+          </div>
+        ` : ''}
+
+        <div class="form-group">
+          <label for="scan-raw-textarea">${esc(translate(lang, 'scanRawTextLabel'))}</label>
+          <textarea
+            id="scan-raw-textarea"
+            class="form-control"
+            rows="6"
+            placeholder="${esc(translate(lang, 'scanRawTextPlaceholder'))}"
+          >${esc(uiState.scanRawText)}</textarea>
+        </div>
+
+        <button class="btn-secondary btn-block" style="margin-top:0.6rem;" data-action="parse-menu-lines">
+          ⚡ ${esc(translate(lang, 'scanParseBtn'))}
+        </button>
+
+        ${uiState.scannedItems.length > 0 ? `
+          <div style="margin-top:1rem; border-top:2px solid #f1f5f9; padding-top:0.85rem;">
+            <div style="font-weight:800; margin-bottom:0.55rem;">
+              ✅ ${esc(translate(lang, 'scanPreviewHeader', { count: uiState.scannedItems.length }))}
+            </div>
+            <div style="max-height:220px; overflow-y:auto; display:grid; gap:0.45rem; margin-bottom:0.85rem;">
+              ${uiState.scannedItems.map((it, idx) => `
+                <div style="display:grid; grid-template-columns: 1fr 110px 36px; gap:0.45rem; align-items:center;">
+                  <input type="text" class="form-control" data-scan-name="${idx}" value="${esc(it.name)}" />
+                  <input type="number" step="0.10" class="form-control" data-scan-price="${idx}" value="${esc(it.price)}" />
+                  <button class="btn-danger-outline btn-sm" data-action="remove-scanned-row" data-idx="${idx}">✕</button>
+                </div>
+              `).join('')}
+            </div>
+            <button class="btn-primary btn-block" data-action="confirm-import-scanned">
+              🚀 ${esc(translate(lang, 'scanImportAllBtn'))}
+            </button>
+          </div>
+        ` : ''}
+      </div>
     </div>
   `;
 }
 
 function renderWaModal(lang, vendor) {
   if (!uiState.showWaModal || !vendor) return '';
-  const text = buildGroupAnnouncementText(lang, vendor);
+  const active = (vendor.dishVault || []).filter((d) => d.activeToday);
+  const directUrl = buildStudentDirectUrl(vendor.id);
+  const dishLines = active
+    .map((d, i) => `${i + 1}. ${localizeField(lang, d.name)} — ${formatMoney(lang, d.price)}`)
+    .join('\n');
+  const text = `[${localizeField(lang, vendor.name)}]\n🕒 ${vendor.openTime || '09:00'} - ${vendor.closeTime || '22:00'}\n${vendor.todayNotice ? '📢 ' + vendor.todayNotice + '\n' : ''}\n${dishLines}\n\n👉 ${directUrl}`;
+
   return `
     <div class="modal-backdrop" data-action="backdrop-close">
       <div class="modal-card" onclick="event.stopPropagation()">
@@ -139,6 +235,21 @@ function renderWaModal(lang, vendor) {
   `;
 }
 
+function renderImagePreviewModal(lang) {
+  if (!uiState.previewModalImage) return '';
+  return `
+    <div class="modal-backdrop" data-action="backdrop-close">
+      <div class="modal-card" style="text-align:center;" onclick="event.stopPropagation()">
+        <div class="modal-head">
+          <h3>💳 ${esc(translate(lang, 'viewReceiptImgBtn'))}</h3>
+          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+        </div>
+        <img src="${esc(uiState.previewModalImage)}" alt="Receipt Full" style="max-width:100%; border-radius:10px;" />
+      </div>
+    </div>
+  `;
+}
+
 export function renderMerchantApp() {
   const root = document.getElementById('app');
   if (!root) return;
@@ -148,25 +259,11 @@ export function renderMerchantApp() {
   document.title = translate(lang, 'merchantPageTitle');
 
   const state = cloudStore.getState();
-  const loggedVendor = state.vendors.find((v) => v.id === uiState.loggedVendorId) || null;
+  const authUser = cloudStore.getAuthUser();
+  const myBoundVendor = authUser ? cloudStore.getMerchantStoreByOwner(authUser.uid) : null;
+  const riderUrl = myBoundVendor ? buildRiderShareUrl(myBoundVendor) : '';
 
   const activeId = document.activeElement ? document.activeElement.id : null;
-  const selStart = document.activeElement && typeof document.activeElement.selectionStart === 'number'
-    ? document.activeElement.selectionStart
-    : null;
-
-  let kitchenBadge = 0;
-  let deliveryBadge = 0;
-  if (loggedVendor) {
-    kitchenBadge = state.orders.filter(
-      (o) => o.vendorId === loggedVendor.id && (o.status === 'pending' || o.status === 'preparing')
-    ).length;
-    deliveryBadge = state.orders.filter(
-      (o) =>
-        o.vendorId === loggedVendor.id &&
-        (o.status === 'ready_pickup' || o.status === 'delivering' || o.status === 'delivered_unpaid')
-    ).length;
-  }
 
   root.innerHTML = `
     <header class="top-navbar">
@@ -175,72 +272,83 @@ export function renderMerchantApp() {
           <div class="brand-logo">👨‍🍳</div>
           <div>
             <div class="brand-title">${esc(translate(lang, 'merchantPageTitle'))}</div>
-            ${loggedVendor ? `<div class="brand-sub">${esc(localizeField(lang, loggedVendor.name))}</div>` : ''}
+            ${authUser ? `<div class="brand-sub">${esc(authUser.email)}</div>` : ''}
           </div>
         </div>
 
         <div class="navbar-controls">
-          ${loggedVendor ? `
-            <button
-              class="role-tab ${uiState.workspaceTab === 'kitchen' ? 'active' : ''}"
-              data-action="switch-merchant-tab"
-              data-tab="kitchen"
-            >
-              👨‍🍳 ${esc(translate(lang, 'merchantTabKitchen'))}
-              ${kitchenBadge > 0 ? `<span class="badge-counter">${kitchenBadge}</span>` : ''}
-            </button>
-            <button
-              class="role-tab ${uiState.workspaceTab === 'delivery' ? 'active' : ''}"
-              data-action="switch-merchant-tab"
-              data-tab="delivery"
-            >
-              🛵 ${esc(translate(lang, 'merchantTabDelivery'))}
-              ${deliveryBadge > 0 ? `<span class="badge-counter">${deliveryBadge}</span>` : ''}
-            </button>
+          ${authUser ? `
             <button class="btn-secondary btn-sm" data-action="merchant-logout">
-              ${esc(translate(lang, 'merchantLogoutBtn'))}
+              ${esc(translate(lang, 'authLogoutBtn'))}
             </button>
           ` : ''}
 
           <div class="lang-switcher" role="group" aria-label="${esc(translate(lang, 'langGroupAria'))}">
+            <button class="lang-btn ${lang === 'ms' ? 'active' : ''}" data-action="set-lang" data-lang="ms">Bahasa Melayu</button>
             <button class="lang-btn ${lang === 'zh' ? 'active' : ''}" data-action="set-lang" data-lang="zh">中文</button>
             <button class="lang-btn ${lang === 'en' ? 'active' : ''}" data-action="set-lang" data-lang="en">English</button>
-            <button class="lang-btn ${lang === 'ms' ? 'active' : ''}" data-action="set-lang" data-lang="ms">Bahasa Melayu</button>
           </div>
         </div>
       </div>
     </header>
 
     <main class="main-container">
-      ${!loggedVendor
-        ? renderMerchantLoginGate(lang, state)
-        : uiState.workspaceTab === 'kitchen'
-          ? renderMerchantView({ lang, state, vendor: loggedVendor, uiState })
-          : renderRiderView({ lang, state, vendor: loggedVendor, watchingOrderIds })
+      ${!authUser
+        ? renderGoogleLoginGate(lang)
+        : !myBoundVendor
+          ? renderFirstTimeStoreSetup(lang, authUser)
+          : renderMerchantView({ lang, state, vendor: myBoundVendor, uiState, riderUrl })
       }
     </main>
 
-    ${renderWaModal(lang, loggedVendor)}
+    ${renderScanMenuModal(lang)}
+    ${renderWaModal(lang, myBoundVendor)}
+    ${renderImagePreviewModal(lang)}
   `;
 
-  if (loggedVendor && uiState.workspaceTab === 'delivery') {
-    mountAllLiveMaps();
-  }
-
   if (activeId) {
-    const restored = document.getElementById(activeId);
-    if (restored) {
-      restored.focus();
-      if (selStart !== null && typeof restored.setSelectionRange === 'function') {
-        try {
-          restored.setSelectionRange(selStart, selStart);
-        } catch (_) {}
-      }
-    }
+    const el = document.getElementById(activeId);
+    if (el) el.focus();
   }
 }
 
-document.addEventListener('click', (e) => {
+// Run Free In-Browser Tesseract.js OCR on Uploaded Menu Image
+async function runTesseractMenuOcr(file) {
+  uiState.ocrProgressPct = 5;
+  renderMerchantApp();
+  try {
+    if (!window.Tesseract) {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+    const result = await window.Tesseract.recognize(file, 'eng+chi_sim', {
+      logger: (m) => {
+        if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+          uiState.ocrProgressPct = Math.round(m.progress * 100);
+          renderMerchantApp();
+        }
+      }
+    });
+    uiState.ocrProgressPct = null;
+    uiState.scanRawText = (result && result.data && result.data.text) || '';
+    uiState.scannedItems = parseMenuTextLines(uiState.scanRawText);
+    if (uiState.scannedItems.length === 0) {
+      showToast(translate(uiState.lang, 'scanNoItemsWarn'));
+    }
+    renderMerchantApp();
+  } catch (_) {
+    uiState.ocrProgressPct = null;
+    showToast(translate(uiState.lang, 'scanNoItemsWarn'));
+    renderMerchantApp();
+  }
+}
+
+document.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-action]');
   if (!btn) {
     if (uiState.showDishAutocomplete && !e.target.closest('.autocomplete-wrap')) {
@@ -252,7 +360,8 @@ document.addEventListener('click', (e) => {
 
   const action = btn.dataset.action;
   const lang = uiState.lang;
-  const state = cloudStore.getState();
+  const authUser = cloudStore.getAuthUser();
+  const vendor = authUser ? cloudStore.getMerchantStoreByOwner(authUser.uid) : null;
 
   if (action === 'set-lang') {
     if (SUPPORTED_LANGS.includes(btn.dataset.lang)) {
@@ -263,34 +372,253 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  if (action === 'merchant-login-submit') {
-    const selEl = document.getElementById('login-vendor-select');
-    const pinEl = document.getElementById('login-vendor-pin');
-    const vendorId = selEl ? selEl.value : uiState.selectedLoginVendorId;
-    const pinVal = (pinEl ? pinEl.value : '').trim();
-
-    const vendor = state.vendors.find((v) => v.id === vendorId);
-    if (!vendor || String(vendor.merchantPin || '1111') !== pinVal) {
-      showToast(translate(lang, 'merchantWrongPinToast'));
-      return;
+  if (action === 'merchant-google-login') {
+    const res = await cloudStore.signInWithGoogle();
+    if (!res.ok) {
+      uiState.authErrorHint = true;
+      renderMerchantApp();
     }
+    return;
+  }
 
-    uiState.loggedVendorId = vendor.id;
-    sessionStorage.setItem(MERCHANT_AUTH_KEY, vendor.id);
-    renderMerchantApp();
+  if (action === 'dev-local-login') {
+    const emailEl = document.getElementById('dev-merchant-email');
+    const val = (emailEl ? emailEl.value : '').trim();
+    if (val) cloudStore.devLocalSignIn(val, val.split('@')[0]);
     return;
   }
 
   if (action === 'merchant-logout') {
-    uiState.loggedVendorId = null;
-    sessionStorage.removeItem(MERCHANT_AUTH_KEY);
+    uiState.pendingQrDataUrl = null;
+    await cloudStore.signOutAccount();
+    return;
+  }
+
+  if (action === 'create-my-bound-store') {
+    if (!authUser) return;
+    const nameStr = (document.getElementById('setup-store-name')?.value || '').trim();
+    const catStr = (document.getElementById('setup-store-cat')?.value || '').trim();
+    const openTime = document.getElementById('setup-open-time')?.value || '10:00';
+    const closeTime = document.getElementById('setup-close-time')?.value || '21:30';
+    const halal = document.getElementById('setup-halal')?.value !== 'false';
+
+    if (!nameStr) {
+      showToast(translate(lang, 'merchantDishValidationWarn'));
+      return;
+    }
+
+    await cloudStore.upsertMerchantStore({
+      ownerUid: authUser.uid,
+      name: buildTrilingualText(nameStr, lang),
+      categoryTag: buildTrilingualText(catStr || nameStr, lang),
+      openTime,
+      closeTime,
+      halal,
+      isOpenManual: true,
+      deliveryFee: 0,
+      qrCodeDataUrl: uiState.setupQrDataUrl || ''
+    });
+    uiState.setupQrDataUrl = '';
+    showToast(translate(lang, 'merchantStoreCreatedToast'));
+    return;
+  }
+
+  if (action === 'close-modals' || action === 'backdrop-close') {
+    uiState.showWaModal = false;
+    uiState.showScanModal = false;
+    uiState.previewModalImage = null;
     renderMerchantApp();
     return;
   }
 
-  if (action === 'switch-merchant-tab') {
-    uiState.workspaceTab = btn.dataset.tab;
+  if (action === 'preview-image') {
+    uiState.previewModalImage = btn.dataset.img;
     renderMerchantApp();
+    return;
+  }
+
+  if (!vendor) return;
+
+  if (action === 'copy-rider-link') {
+    const link = buildRiderShareUrl(vendor);
+    if (navigator.clipboard) navigator.clipboard.writeText(link).catch(() => {});
+    showToast(translate(lang, 'merchantRiderLinkCopiedToast'));
+    return;
+  }
+
+  if (action === 'reset-rider-link') {
+    await cloudStore.rotateRiderToken(vendor.id);
+    showToast(translate(lang, 'merchantRiderTokenResetToast'));
+    return;
+  }
+
+  if (action === 'save-vendor-settings') {
+    const isOpenManual = document.getElementById('m-open-toggle')?.value !== 'false';
+    const openTime = document.getElementById('m-open-time')?.value || '09:00';
+    const closeTime = document.getElementById('m-close-time')?.value || '22:00';
+    const todayNotice = (document.getElementById('m-delay-notice')?.value || '').trim();
+    const mode = document.getElementById('m-mode-select')?.value || 'cod_regular';
+    const cutoffTime = document.getElementById('m-cutoff-time')?.value || vendor.cutoffTime || '18:00';
+    const rawFee = Number(document.getElementById('m-delivery-fee')?.value || 0);
+    const deliveryFee = !Number.isNaN(rawFee) && rawFee > 0 ? rawFee : 0;
+
+    await cloudStore.upsertMerchantStore({
+      ...vendor,
+      isOpenManual,
+      openTime,
+      closeTime,
+      todayNotice,
+      mode,
+      cutoffTime,
+      deliveryFee,
+      qrCodeDataUrl: uiState.pendingQrDataUrl || vendor.qrCodeDataUrl || ''
+    });
+    uiState.pendingQrDataUrl = null;
+    showToast(translate(lang, 'merchantSettingsSavedToast'));
+    return;
+  }
+
+  if (action === 'merchant-set-status') {
+    const orderId = btn.dataset.orderId;
+    const nextStatus = btn.dataset.status;
+    await cloudStore.updateOrder(orderId, (ord) => {
+      ord.status = nextStatus;
+    });
+    return;
+  }
+
+  if (action === 'pick-autocomplete-dish') {
+    const dishId = btn.dataset.dishId;
+    const nextVault = structuredClone(vendor.dishVault || []);
+    const target = nextVault.find((d) => d.id === dishId);
+    if (target) {
+      target.activeToday = true;
+      await cloudStore.upsertMerchantStore({ ...vendor, dishVault: nextVault });
+      showToast(translate(lang, 'merchantDishRestoredToast', { dish: localizeField(lang, target.name) }));
+    }
+    uiState.dishSearchInput = '';
+    uiState.showDishAutocomplete = false;
+    renderMerchantApp();
+    return;
+  }
+
+  if (action === 'toggle-vault-dish') {
+    const dishId = btn.dataset.dishId;
+    const makeActive = btn.dataset.active === 'true';
+    const nextVault = structuredClone(vendor.dishVault || []);
+    const target = nextVault.find((d) => d.id === dishId);
+    if (target) {
+      target.activeToday = makeActive;
+      await cloudStore.upsertMerchantStore({ ...vendor, dishVault: nextVault });
+      showToast(
+        translate(lang, makeActive ? 'merchantDishRestoredToast' : 'merchantDishRemovedToast', {
+          dish: localizeField(lang, target.name)
+        })
+      );
+    }
+    return;
+  }
+
+  if (action === 'publish-new-dish') {
+    const rawName = (document.getElementById('merchant-dish-input')?.value || uiState.dishSearchInput).trim();
+    const rawPrice = Number(document.getElementById('merchant-dish-price')?.value || uiState.newDishPrice);
+    const rawDesc = (document.getElementById('merchant-dish-desc')?.value || uiState.newDishDesc).trim();
+
+    if (!rawName || Number.isNaN(rawPrice) || rawPrice <= 0) {
+      showToast(translate(lang, 'merchantDishValidationWarn'));
+      return;
+    }
+
+    const nextVault = structuredClone(vendor.dishVault || []);
+    const existing = nextVault.find(
+      (d) =>
+        (d.name.ms || '').toLowerCase() === rawName.toLowerCase() ||
+        (d.name.zh || '').toLowerCase() === rawName.toLowerCase() ||
+        (d.name.en || '').toLowerCase() === rawName.toLowerCase()
+    );
+
+    if (existing) {
+      existing.activeToday = true;
+      existing.price = rawPrice;
+    } else {
+      nextVault.unshift({
+        id: 'dish-' + Date.now(),
+        emoji: '🍲',
+        price: Number(rawPrice.toFixed(2)),
+        soldCount: 0,
+        activeToday: true,
+        name: buildTrilingualText(rawName, lang),
+        desc: rawDesc ? buildTrilingualText(rawDesc, lang) : { ms: '', zh: '', en: '' }
+      });
+    }
+
+    uiState.dishSearchInput = '';
+    uiState.newDishDesc = '';
+    uiState.showDishAutocomplete = false;
+    await cloudStore.upsertMerchantStore({ ...vendor, dishVault: nextVault });
+    showToast(translate(lang, 'merchantDishCreatedToast'));
+    return;
+  }
+
+  if (action === 'open-scan-menu-modal') {
+    uiState.showScanModal = true;
+    renderMerchantApp();
+    return;
+  }
+
+  if (action === 'parse-menu-lines') {
+    const area = document.getElementById('scan-raw-textarea');
+    uiState.scanRawText = area ? area.value : uiState.scanRawText;
+    uiState.scannedItems = parseMenuTextLines(uiState.scanRawText);
+    if (uiState.scannedItems.length === 0) {
+      showToast(translate(lang, 'scanNoItemsWarn'));
+    }
+    renderMerchantApp();
+    return;
+  }
+
+  if (action === 'remove-scanned-row') {
+    const idx = Number(btn.dataset.idx);
+    uiState.scannedItems.splice(idx, 1);
+    renderMerchantApp();
+    return;
+  }
+
+  if (action === 'confirm-import-scanned') {
+    if (uiState.scannedItems.length === 0) return;
+    const nextVault = structuredClone(vendor.dishVault || []);
+    let importedCount = 0;
+
+    for (const row of uiState.scannedItems) {
+      const cleanName = String(row.name || '').trim();
+      const cleanPrice = Number(row.price);
+      if (!cleanName || Number.isNaN(cleanPrice) || cleanPrice <= 0) continue;
+
+      const existing = nextVault.find(
+        (d) => (d.name[lang] || '').toLowerCase() === cleanName.toLowerCase()
+      );
+      if (existing) {
+        existing.activeToday = true;
+        existing.price = Number(cleanPrice.toFixed(2));
+      } else {
+        nextVault.push({
+          id: 'dish-' + Date.now() + '-' + importedCount,
+          emoji: '🍽️',
+          price: Number(cleanPrice.toFixed(2)),
+          soldCount: 0,
+          activeToday: true,
+          name: buildTrilingualText(cleanName, lang),
+          desc: { ms: '', zh: '', en: '' }
+        });
+      }
+      importedCount++;
+    }
+
+    await cloudStore.upsertMerchantStore({ ...vendor, dishVault: nextVault });
+    uiState.showScanModal = false;
+    uiState.scanRawText = '';
+    uiState.scannedItems = [];
+    showToast(translate(lang, 'scanImportedToast', { count: importedCount }));
     return;
   }
 
@@ -300,346 +628,58 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  if (action === 'close-modals' || action === 'backdrop-close') {
-    uiState.showWaModal = false;
-    renderMerchantApp();
-    return;
-  }
-
   if (action === 'copy-wa-post') {
     const area = document.getElementById('wa-share-textarea');
-    if (area && navigator.clipboard) {
-      navigator.clipboard.writeText(area.value).catch(() => {});
-    }
+    if (area && navigator.clipboard) navigator.clipboard.writeText(area.value).catch(() => {});
     showToast(translate(lang, 'waCopiedToast'));
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target;
+  if (!el) return;
+
+  if (el.dataset.action === 'upload-merchant-qr' && el.files && el.files[0]) {
+    try {
+      uiState.pendingQrDataUrl = await compressImageFile(el.files[0], 560, 0.8);
+      renderMerchantApp();
+    } catch (_) {}
     return;
   }
 
-  if (!uiState.loggedVendorId) return;
-
-  if (action === 'merchant-set-status') {
-    const orderId = btn.dataset.orderId;
-    const nextStatus = btn.dataset.status;
-    cloudStore.mutate((draft) => {
-      const ord = draft.orders.find((o) => o.id === orderId && o.vendorId === uiState.loggedVendorId);
-      if (ord) {
-        ord.status = nextStatus;
-        ord.lastGpsTimestamp = Date.now();
-      }
-    });
-    renderMerchantApp();
+  if (el.dataset.action === 'upload-setup-qr' && el.files && el.files[0]) {
+    try {
+      uiState.setupQrDataUrl = await compressImageFile(el.files[0], 560, 0.8);
+      renderMerchantApp();
+    } catch (_) {}
     return;
   }
 
-  if (action === 'save-vendor-settings') {
-    const modeEl = document.getElementById('m-mode-select');
-    const cutoffEl = document.getElementById('m-cutoff-time');
-    const feeEl = document.getElementById('m-delivery-fee');
-    const schedEl = document.getElementById('m-schedule-note');
-
-    cloudStore.mutate((draft) => {
-      const v = draft.vendors.find((x) => x.id === uiState.loggedVendorId);
-      if (v) {
-        if (modeEl) v.mode = modeEl.value;
-        if (cutoffEl && v.mode === 'daily_cutoff') v.cutoffTime = cutoffEl.value;
-        if (feeEl) {
-          const parsedFee = Number(feeEl.value);
-          v.deliveryFee = !Number.isNaN(parsedFee) && parsedFee > 0 ? parsedFee : 0;
-        }
-        if (schedEl && schedEl.value.trim()) {
-          v.scheduleNote[lang] = schedEl.value.trim();
-        }
-      }
-    });
-    showToast(translate(lang, 'merchantSettingsSavedToast'));
-    renderMerchantApp();
+  if (el.dataset.action === 'run-menu-ocr' && el.files && el.files[0]) {
+    runTesseractMenuOcr(el.files[0]);
     return;
   }
 
-  if (action === 'pick-autocomplete-dish') {
-    const dishId = btn.dataset.dishId;
-    let restoredDish = null;
-    cloudStore.mutate((draft) => {
-      const v = draft.vendors.find((x) => x.id === uiState.loggedVendorId);
-      if (!v) return;
-      const d = v.dishVault.find((x) => x.id === dishId);
-      if (d) {
-        d.activeToday = true;
-        restoredDish = d;
-      }
-    });
-    uiState.dishSearchInput = '';
-    uiState.showDishAutocomplete = false;
-    if (restoredDish) {
-      showToast(translate(lang, 'merchantDishRestoredToast', { dish: localizeField(lang, restoredDish.name) }));
+  if (el.dataset.action === 'change-vendor-mode') {
+    const authUser = cloudStore.getAuthUser();
+    const vendor = authUser ? cloudStore.getMerchantStoreByOwner(authUser.uid) : null;
+    if (vendor) {
+      await cloudStore.upsertMerchantStore({ ...vendor, mode: el.value });
     }
-    renderMerchantApp();
-    return;
-  }
-
-  if (action === 'toggle-vault-dish') {
-    const dishId = btn.dataset.dishId;
-    const makeActive = btn.dataset.active === 'true';
-    let targetDish = null;
-    cloudStore.mutate((draft) => {
-      const v = draft.vendors.find((x) => x.id === uiState.loggedVendorId);
-      if (!v) return;
-      const d = v.dishVault.find((x) => x.id === dishId);
-      if (d) {
-        d.activeToday = makeActive;
-        targetDish = d;
-      }
-    });
-    if (targetDish) {
-      showToast(
-        translate(
-          lang,
-          makeActive ? 'merchantDishRestoredToast' : 'merchantDishRemovedToast',
-          { dish: localizeField(lang, targetDish.name) }
-        )
-      );
-    }
-    renderMerchantApp();
-    return;
-  }
-
-  if (action === 'publish-new-dish') {
-    const nameInput = document.getElementById('merchant-dish-input');
-    const priceInput = document.getElementById('merchant-dish-price');
-    const descInput = document.getElementById('merchant-dish-desc');
-
-    const rawName = (nameInput ? nameInput.value : uiState.dishSearchInput).trim();
-    const rawPrice = Number(priceInput ? priceInput.value : uiState.newDishPrice);
-    const rawDesc = (descInput ? descInput.value : uiState.newDishDesc).trim();
-
-    if (!rawName || Number.isNaN(rawPrice) || rawPrice <= 0) {
-      showToast(translate(lang, 'merchantDishValidationWarn'));
-      return;
-    }
-
-    cloudStore.mutate((draft) => {
-      const v = draft.vendors.find((x) => x.id === uiState.loggedVendorId);
-      if (!v) return;
-      const existing = v.dishVault.find(
-        (d) =>
-          d.name.zh.toLowerCase() === rawName.toLowerCase() ||
-          d.name.en.toLowerCase() === rawName.toLowerCase() ||
-          d.name.ms.toLowerCase() === rawName.toLowerCase()
-      );
-      if (existing) {
-        existing.activeToday = true;
-        existing.price = rawPrice;
-        return;
-      }
-
-      const trilingualName = buildTrilingualText(rawName, lang);
-      const trilingualDesc = rawDesc
-        ? buildTrilingualText(rawDesc, lang)
-        : {
-            zh: '主厨今日新鲜现做推荐配菜',
-            en: 'Chef fresh daily cooked campus special',
-            ms: 'Hidangan segar masakan harian pilihan tukang masak'
-          };
-
-      v.dishVault.unshift({
-        id: 'd-custom-' + Date.now(),
-        emoji: '🍲',
-        price: rawPrice,
-        soldCount: 1,
-        activeToday: true,
-        name: trilingualName,
-        desc: trilingualDesc
-      });
-    });
-
-    uiState.dishSearchInput = '';
-    uiState.newDishDesc = '';
-    uiState.showDishAutocomplete = false;
-    showToast(translate(lang, 'merchantDishCreatedToast'));
-    renderMerchantApp();
-    return;
-  }
-
-  // Rider Delivery & Real GPS Actions
-  if (action === 'rider-start-delivery') {
-    const orderId = btn.dataset.orderId;
-    const spots = getCampusSpots(state);
-    cloudStore.mutate((draft) => {
-      const ord = draft.orders.find((o) => o.id === orderId && o.vendorId === uiState.loggedVendorId);
-      const v = draft.vendors.find((x) => x.id === uiState.loggedVendorId);
-      if (ord && v) {
-        const spot = spots.find((s) => s.id === ord.spotId) || spots[0];
-        const pos = interpolateGps(v.kitchenLat, v.kitchenLng, spot.lat, spot.lng, 22);
-        ord.status = 'delivering';
-        ord.riderProgress = 22;
-        ord.riderLat = pos.lat;
-        ord.riderLng = pos.lng;
-        ord.lastGpsTimestamp = Date.now();
-      }
-    });
-    showToast(translate(lang, 'riderGpsUpdatedToast'));
-    renderMerchantApp();
-    return;
-  }
-
-  if (action === 'rider-start-watch-gps') {
-    const orderId = btn.dataset.orderId;
-    if (!navigator.geolocation) return;
-
-    if (geoWatchIds.has(orderId)) {
-      navigator.geolocation.clearWatch(geoWatchIds.get(orderId));
-    }
-    watchingOrderIds.add(orderId);
-    renderMerchantApp();
-
-    const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        cloudStore.mutate((draft) => {
-          const ord = draft.orders.find((o) => o.id === orderId);
-          if (ord) {
-            ord.usingRealGps = true;
-            ord.riderLat = Number(latitude.toFixed(6));
-            ord.riderLng = Number(longitude.toFixed(6));
-            ord.lastGpsTimestamp = Date.now();
-          }
-        });
-      },
-      () => {
-        watchingOrderIds.delete(orderId);
-        renderMerchantApp();
-      },
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
-    );
-    geoWatchIds.set(orderId, watchId);
-    showToast(translate(lang, 'riderGpsUpdatedToast'));
-    return;
-  }
-
-  if (action === 'rider-stop-watch-gps') {
-    const orderId = btn.dataset.orderId;
-    if (geoWatchIds.has(orderId) && navigator.geolocation) {
-      navigator.geolocation.clearWatch(geoWatchIds.get(orderId));
-      geoWatchIds.delete(orderId);
-    }
-    watchingOrderIds.delete(orderId);
-    renderMerchantApp();
-    return;
-  }
-
-  if (action === 'rider-step-gps') {
-    const orderId = btn.dataset.orderId;
-    const nextPct = Number(btn.dataset.progress);
-    const spots = getCampusSpots(state);
-    cloudStore.mutate((draft) => {
-      const ord = draft.orders.find((o) => o.id === orderId && o.vendorId === uiState.loggedVendorId);
-      const v = draft.vendors.find((x) => x.id === uiState.loggedVendorId);
-      if (ord && v) {
-        const spot = spots.find((s) => s.id === ord.spotId) || spots[0];
-        const pos = interpolateGps(v.kitchenLat, v.kitchenLng, spot.lat, spot.lng, nextPct);
-        ord.usingRealGps = false;
-        ord.riderProgress = nextPct;
-        ord.riderLat = pos.lat;
-        ord.riderLng = pos.lng;
-        ord.lastGpsTimestamp = Date.now();
-      }
-    });
-    showToast(translate(lang, 'riderGpsUpdatedToast'));
-    renderMerchantApp();
-    return;
-  }
-
-  if (action === 'rider-submit-checkin') {
-    const orderId = btn.dataset.orderId;
-    if (geoWatchIds.has(orderId) && navigator.geolocation) {
-      navigator.geolocation.clearWatch(geoWatchIds.get(orderId));
-      geoWatchIds.delete(orderId);
-    }
-    watchingOrderIds.delete(orderId);
-
-    const typeSelect = document.getElementById(`proof-type-${orderId}`);
-    const noteInput = document.getElementById(`proof-note-${orderId}`);
-    const proofKey = typeSelect ? typeSelect.value : 'handover';
-    const extraNote = (noteInput ? noteInput.value : '').trim();
-
-    const proofTemplates = {
-      handover: {
-        zh: translate('zh', 'riderProofOptHandover'),
-        en: translate('en', 'riderProofOptHandover'),
-        ms: translate('ms', 'riderProofOptHandover')
-      },
-      desk: {
-        zh: translate('zh', 'riderProofOptDesk'),
-        en: translate('en', 'riderProofOptDesk'),
-        ms: translate('ms', 'riderProofOptDesk')
-      },
-      guard: {
-        zh: translate('zh', 'riderProofOptGuard'),
-        en: translate('en', 'riderProofOptGuard'),
-        ms: translate('ms', 'riderProofOptGuard')
-      }
-    };
-
-    const baseProof = proofTemplates[proofKey] || proofTemplates.handover;
-    const finalNote = {
-      zh: extraNote ? `${baseProof.zh}（${extraNote}）` : baseProof.zh,
-      en: extraNote ? `${baseProof.en} (${extraNote})` : baseProof.en,
-      ms: extraNote ? `${baseProof.ms} (${extraNote})` : baseProof.ms
-    };
-
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const spots = getCampusSpots(state);
-
-    cloudStore.mutate((draft) => {
-      const ord = draft.orders.find((o) => o.id === orderId && o.vendorId === uiState.loggedVendorId);
-      if (ord) {
-        const spot = spots.find((s) => s.id === ord.spotId) || spots[0];
-        ord.status = 'delivered_unpaid';
-        ord.riderProgress = 100;
-        ord.riderLat = spot.lat;
-        ord.riderLng = spot.lng;
-        ord.lastGpsTimestamp = Date.now();
-        ord.deliveryProof = {
-          time: timeStr,
-          note: finalNote
-        };
-      }
-    });
-    showToast(translate(lang, 'riderCheckinSuccessToast'));
-    renderMerchantApp();
-    return;
-  }
-
-  if (action === 'confirm-payment-settled') {
-    const orderId = btn.dataset.orderId;
-    cloudStore.mutate((draft) => {
-      const ord = draft.orders.find((o) => o.id === orderId && o.vendorId === uiState.loggedVendorId);
-      if (ord) {
-        ord.status = 'completed';
-        const usr = draft.users.find((u) => u.uid === ord.studentUid);
-        if (usr && !usr.blocked) {
-          usr.trustScore = Math.min(150, (usr.trustScore || 100) + 2);
-        }
-      }
-    });
-    showToast(translate(lang, 'riderOrderCompletedToast'));
-    renderMerchantApp();
   }
 });
 
 document.addEventListener('focusin', (e) => {
-  if (e.target && e.target.id === 'merchant-dish-input') {
-    if (!uiState.showDishAutocomplete) {
-      uiState.showDishAutocomplete = true;
-      renderMerchantApp();
-    }
+  if (e.target && e.target.id === 'merchant-dish-input' && !uiState.showDishAutocomplete) {
+    uiState.showDishAutocomplete = true;
+    renderMerchantApp();
   }
 });
 
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (!el) return;
+
   if (el.id === 'merchant-dish-input') {
     uiState.dishSearchInput = el.value;
     uiState.showDishAutocomplete = true;
@@ -654,24 +694,18 @@ document.addEventListener('input', (e) => {
     uiState.newDishDesc = el.value;
     return;
   }
-  if (el.dataset.bind) {
-    uiState[el.dataset.bind] = el.value;
+  if (el.id === 'scan-raw-textarea') {
+    uiState.scanRawText = el.value;
+    return;
   }
-});
-
-document.addEventListener('change', (e) => {
-  const el = e.target;
-  if (el && el.dataset.action === 'change-vendor-mode' && uiState.loggedVendorId) {
-    cloudStore.mutate((draft) => {
-      const v = draft.vendors.find((x) => x.id === uiState.loggedVendorId);
-      if (v) {
-        v.mode = el.value;
-        if (v.mode === 'daily_cutoff' && !v.cutoffTime) {
-          v.cutoffTime = '18:30';
-        }
-      }
-    });
-    renderMerchantApp();
+  if (el.dataset.scanName !== undefined) {
+    const idx = Number(el.dataset.scanName);
+    if (uiState.scannedItems[idx]) uiState.scannedItems[idx].name = el.value;
+    return;
+  }
+  if (el.dataset.scanPrice !== undefined) {
+    const idx = Number(el.dataset.scanPrice);
+    if (uiState.scannedItems[idx]) uiState.scannedItems[idx].price = Number(el.value);
   }
 });
 

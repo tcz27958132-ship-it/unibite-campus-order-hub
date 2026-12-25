@@ -1,7 +1,9 @@
-// Pure Student Ordering & Live Tracking View (index.html ONLY)
-// - Step 1 Landing Screen: Direct Vendor Selection Directory (no clutter, choose which store to order from first)
-// - Step 2 Vendor Menu Screen: Selected Store's Best-Sellers, Today's Menu & Zero-Default-Delivery-Fee Basket
-// - Step 3 Live Order Tracking Screen: 6-Step Progress + 100% Free Real-Street OpenStreetMap Rider GPS + Check-in Payment Gate
+// Student Portal View for UniMAP Pauh Putra (index.html)
+// - Default Language: Bahasa Melayu ('ms'), switchable to 'zh' & 'en'
+// - Closed stores are visually greyed-out (`vendor-closed`) and unclickable, showing Business Hours & Today Delay Notice
+// - Mandatory Google Account Login before placing orders (Zero Trust Score!)
+// - Checkout pops up Merchant's Uploaded QR Code for upfront payment + receipt proof upload
+// - Live Rider GPS Map ONLY activates when status === 'delivering' (hidden while waiting for batch dispatch!)
 
 import { getCampusSpots } from '../seed-data.js';
 import { translate, localizeField, formatMoney, formatCountdownText } from '../i18n.js';
@@ -34,33 +36,47 @@ export function getCutoffInfo(vendor) {
   };
 }
 
-export function getGlobalBestSellers(vendors, limit = 8) {
-  const all = [];
-  for (const v of vendors) {
-    for (const d of v.dishVault) {
-      if (d.activeToday) {
-        all.push({ dish: d, vendor: v });
+export function evaluateVendorOpenState(vendor) {
+  if (!vendor || vendor.isOpenManual === false) {
+    return { isOpen: false, reason: 'manual_closed' };
+  }
+  // Check daily operating hours (openTime -> closeTime)
+  if (vendor.openTime && vendor.closeTime) {
+    const [oh, om] = vendor.openTime.split(':').map(Number);
+    const [ch, cm] = vendor.closeTime.split(':').map(Number);
+    if (!Number.isNaN(oh) && !Number.isNaN(ch)) {
+      const now = new Date();
+      const cur = now.getHours() * 60 + now.getMinutes();
+      const start = oh * 60 + (om || 0);
+      const end = ch * 60 + (cm || 0);
+      const withinHours = start <= end
+        ? cur >= start && cur <= end
+        : cur >= start || cur <= end; // Supports late-night crossing midnight
+      if (!withinHours) {
+        return { isOpen: false, reason: 'outside_hours' };
       }
     }
   }
-  all.sort((a, b) => (b.dish.soldCount || 0) - (a.dish.soldCount || 0));
-  return all.slice(0, limit);
+  const cutoff = getCutoffInfo(vendor);
+  if (cutoff.isCutoffMode && !cutoff.isOpen) {
+    return { isOpen: false, reason: 'cutoff_passed' };
+  }
+  return { isOpen: true, reason: 'open' };
 }
 
 function renderStatusStepper(lang, status) {
-  const orderStages = [
-    { key: 'pending', label: translate(lang, 'step1Short') },
+  const stages = [
+    { key: 'awaiting_verify', label: translate(lang, 'step1Short') },
     { key: 'preparing', label: translate(lang, 'step2Short') },
     { key: 'ready_pickup', label: translate(lang, 'step3Short') },
     { key: 'delivering', label: translate(lang, 'step4Short') },
-    { key: 'delivered_unpaid', label: translate(lang, 'step5Short') },
-    { key: 'completed', label: translate(lang, 'step6Short') }
+    { key: 'completed', label: translate(lang, 'step5Short') }
   ];
-  const currentIdx = orderStages.findIndex((s) => s.key === status);
+  const currentIdx = stages.findIndex((s) => s.key === status);
 
   return `
-    <div class="stepper-bar">
-      ${orderStages.map((stage, idx) => {
+    <div class="stepper-bar" style="grid-template-columns: repeat(5, 1fr);">
+      ${stages.map((stage, idx) => {
         let cls = '';
         if (idx < currentIdx || status === 'completed') cls = 'done';
         else if (idx === currentIdx) cls = 'current';
@@ -77,34 +93,39 @@ function renderStatusStepper(lang, status) {
 
 function getStatusLabel(lang, status) {
   const map = {
-    pending: 'statusPending',
+    awaiting_verify: 'statusAwaitingVerify',
     preparing: 'statusPreparing',
-    ready_pickup: 'statusReadyPickup',
+    ready_pickup: 'statusReadyBatch',
     delivering: 'statusDelivering',
-    delivered_unpaid: 'statusDeliveredUnpaid',
     completed: 'statusCompleted'
   };
-  return translate(lang, map[status] || 'statusPending');
+  return translate(lang, map[status] || 'statusAwaitingVerify');
 }
 
 function getStatusBanner(lang, status) {
   const map = {
-    pending: 'statusBannerPending',
-    preparing: 'statusBannerPreparing',
-    ready_pickup: 'statusBannerReady',
-    delivering: 'statusBannerDelivering',
-    delivered_unpaid: 'statusBannerDelivered',
-    completed: 'statusBannerCompleted'
+    awaiting_verify: 'bannerAwaitingVerify',
+    preparing: 'bannerPreparing',
+    ready_pickup: 'bannerReadyBatch',
+    delivering: 'bannerDelivering',
+    completed: 'bannerCompleted'
   };
-  return translate(lang, map[status] || 'statusBannerPending');
+  return translate(lang, map[status] || 'bannerAwaitingVerify');
 }
 
-// Step 1: Landing Screen — Direct Vendor Selection
+// Step 1: Landing Screen — Choose Vendor (Closed Vendors Greyed-Out & Unclickable!)
 function renderVendorDirectoryScreen({ lang, state, uiState }) {
   const filteredVendors = state.vendors.filter((v) => {
     if (uiState.vendorFilter === 'daily') return v.mode === 'daily_cutoff';
     if (uiState.vendorFilter === 'cod') return v.mode === 'cod_regular';
     return true;
+  });
+
+  // Sort open vendors before greyed-out closed vendors
+  const sortedVendors = [...filteredVendors].sort((a, b) => {
+    const aOpen = evaluateVendorOpenState(a).isOpen ? 1 : 0;
+    const bOpen = evaluateVendorOpenState(b).isOpen ? 1 : 0;
+    return bOpen - aOpen;
   });
 
   return `
@@ -126,96 +147,111 @@ function renderVendorDirectoryScreen({ lang, state, uiState }) {
         </button>
       </div>
 
-      <div class="vendor-grid" style="margin-bottom:0;">
-        ${filteredVendors.map((v) => {
-          const cutoff = getCutoffInfo(v);
-          const activeDishes = v.dishVault.filter((d) => d.activeToday);
-          const topDishes = [...activeDishes]
-            .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0))
-            .slice(0, 2);
-          const fee = Number(v.deliveryFee || 0);
+      ${sortedVendors.length === 0 ? `
+        <div style="text-align:center; padding:2.4rem 1rem; color:#64748b;">
+          <div style="font-size:2.2rem; margin-bottom:0.5rem;">🍽️</div>
+          <p>${esc(translate(lang, 'emptyVendorsNotice'))}</p>
+        </div>
+      ` : `
+        <div class="vendor-grid" style="margin-bottom:0;">
+          ${sortedVendors.map((v) => {
+            const openInfo = evaluateVendorOpenState(v);
+            const cutoff = getCutoffInfo(v);
+            const activeDishes = (v.dishVault || []).filter((d) => d.activeToday);
+            const topDishes = [...activeDishes]
+              .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0))
+              .slice(0, 2);
+            const fee = Number(v.deliveryFee || 0);
 
-          return `
-            <article class="vendor-card" data-action="open-vendor-store" data-vendor-id="${esc(v.id)}">
-              <div>
-                <div class="vendor-head">
-                  <div class="vendor-emoji">${esc(v.emoji)}</div>
-                  <div>
-                    <div class="vendor-name">${esc(localizeField(lang, v.name))}</div>
-                    <div class="vendor-cat">${esc(localizeField(lang, v.categoryTag))}</div>
+            return `
+              <article
+                class="vendor-card ${!openInfo.isOpen ? 'vendor-closed' : ''}"
+                ${openInfo.isOpen ? `data-action="open-vendor-store" data-vendor-id="${esc(v.id)}"` : ''}
+              >
+                <div>
+                  <div class="vendor-head">
+                    <div class="vendor-emoji">${esc(v.emoji || '🍱')}</div>
+                    <div>
+                      <div class="vendor-name">${esc(localizeField(lang, v.name))}</div>
+                      <div class="vendor-cat">${esc(localizeField(lang, v.categoryTag))}</div>
+                    </div>
                   </div>
-                </div>
 
-                <div class="tag-row" style="margin-top:0.6rem;">
-                  <span class="tag ${v.mode === 'daily_cutoff' ? 'mode-daily' : 'mode-cod'}">
-                    ${esc(translate(lang, v.mode === 'daily_cutoff' ? 'badgeDailyMode' : 'badgeCodMode'))}
-                  </span>
-                  <span class="tag halal">
-                    ${esc(translate(lang, v.halal ? 'badgeHalal' : 'badgeNonHalal'))}
-                  </span>
-                  ${cutoff.isCutoffMode
-                    ? cutoff.isOpen
-                      ? `<span class="tag cutoff-open">⏰ ${esc(translate(lang, 'cutoffLabel'))} ${esc(v.cutoffTime)} (${esc(translate(lang, 'cutoffRemaining', { time: formatCountdownText(lang, cutoff.minsLeft) }))})</span>`
-                      : `<span class="tag cutoff-closed">⛔ ${esc(translate(lang, 'cutoffClosed'))}</span>`
-                    : `<span class="tag mode-cod">✓ ${esc(translate(lang, 'noCutoffNeeded'))}</span>`
-                  }
-                </div>
-
-                ${topDishes.length > 0 ? `
-                  <div style="margin-top:0.6rem; font-size:0.79rem; color:#c2410c; background:#fff7ed; padding:0.42rem 0.6rem; border-radius:8px;">
-                    🔥 <strong>${esc(translate(lang, 'storeTopDishesLabel'))}</strong>
-                    ${topDishes.map((d) => esc(localizeField(lang, d.name))).join(' · ')}
+                  <div class="tag-row" style="margin-top:0.6rem;">
+                    ${openInfo.isOpen
+                      ? `<span class="tag mode-cod">🟢 ${esc(translate(lang, 'badgeOpenNow'))}</span>`
+                      : `<span class="tag cutoff-closed">⚫ ${esc(translate(lang, 'badgeClosedNow'))}</span>`
+                    }
+                    <span class="tag halal">
+                      ${esc(translate(lang, v.halal ? 'badgeHalal' : 'badgeNonHalal'))}
+                    </span>
+                    ${cutoff.isCutoffMode
+                      ? cutoff.isOpen
+                        ? `<span class="tag cutoff-open">⏰ ${esc(translate(lang, 'cutoffLabel'))} ${esc(v.cutoffTime)} (${esc(translate(lang, 'cutoffRemaining', { time: formatCountdownText(lang, cutoff.minsLeft) }))})</span>`
+                        : `<span class="tag cutoff-closed">⛔ ${esc(translate(lang, 'cutoffClosed'))}</span>`
+                      : ''
+                    }
                   </div>
-                ` : ''}
-              </div>
 
-              <div>
-                <div class="vendor-schedule" style="margin-bottom:0.65rem;">
-                  <div>🚚 <strong>${esc(translate(lang, 'deliveryScheduleLabel'))}:</strong> ${esc(localizeField(lang, v.scheduleNote))}</div>
-                  ${fee > 0 ? `
-                    <div style="margin-top:0.2rem;">
-                      💰 <strong>${esc(translate(lang, 'minOrderLabel'))}:</strong> ${esc(formatMoney(lang, fee))}
+                  ${topDishes.length > 0 ? `
+                    <div style="margin-top:0.6rem; font-size:0.79rem; color:#c2410c; background:#fff7ed; padding:0.42rem 0.6rem; border-radius:8px;">
+                      🔥 <strong>${esc(translate(lang, 'storeTopDishesLabel'))}</strong>
+                      ${topDishes.map((d) => esc(localizeField(lang, d.name))).join(' · ')}
                     </div>
                   ` : ''}
                 </div>
 
-                <button class="btn-primary btn-block btn-sm" data-action="open-vendor-store" data-vendor-id="${esc(v.id)}">
-                  ${esc(translate(lang, 'enterStoreMenuBtn'))} →
-                </button>
-              </div>
-            </article>
-          `;
-        }).join('')}
-      </div>
+                <div>
+                  <div class="vendor-schedule" style="margin-bottom:0.65rem;">
+                    <div>🕒 <strong>${esc(translate(lang, 'hoursLabel'))}:</strong> ${esc(v.openTime || '09:00')} - ${esc(v.closeTime || '22:00')}</div>
+                    ${v.todayNotice ? `
+                      <div style="margin-top:0.2rem; color:#b45309; font-weight:700;">
+                        📢 ${esc(translate(lang, 'todayDelayNoticeLabel'))}: ${esc(v.todayNotice)}
+                      </div>
+                    ` : ''}
+                    ${fee > 0 ? `
+                      <div style="margin-top:0.2rem;">
+                        💰 <strong>${esc(translate(lang, 'deliveryFeeLabel'))}:</strong> ${esc(formatMoney(lang, fee))}
+                      </div>
+                    ` : ''}
+                  </div>
+
+                  <button
+                    class="btn-primary btn-block btn-sm"
+                    ${openInfo.isOpen ? `data-action="open-vendor-store" data-vendor-id="${esc(v.id)}"` : 'disabled'}
+                  >
+                    ${openInfo.isOpen ? `${esc(translate(lang, 'enterStoreMenuBtn'))} →` : esc(translate(lang, 'storeClosedBtnText'))}
+                  </button>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `}
     </section>
   `;
 }
 
-// Step 2: Inside Selected Vendor's Menu + Zero-Default-Delivery-Fee Checkout
-function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) {
+// Step 2: Inside Selected Open Vendor's Menu + QR Payment Checkout Trigger
+function renderSelectedVendorStoreScreen({ lang, state, authUser, studentProfile, uiState }) {
   const spots = getCampusSpots(state);
-  const selectedVendor =
-    state.vendors.find((v) => v.id === uiState.selectedVendorId) ||
-    state.vendors[0];
-
-  if (!selectedVendor) {
+  const selectedVendor = state.vendors.find((v) => v.id === uiState.selectedVendorId);
+  if (!selectedVendor || !evaluateVendorOpenState(selectedVendor).isOpen) {
     return renderVendorDirectoryScreen({ lang, state, uiState });
   }
 
-  // Sort dishes so store's best-sellers appear prominently first
-  const activeDishes = [...selectedVendor.dishVault.filter((d) => d.activeToday)]
+  const activeDishes = [...(selectedVendor.dishVault || []).filter((d) => d.activeToday)]
     .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0));
-  const selectedCutoff = getCutoffInfo(selectedVendor);
   const topIds = activeDishes.slice(0, 2).map((d) => d.id);
   const storeFee = Number(selectedVendor.deliveryFee || 0);
 
-  // Basket computation: ONLY add deliveryFee if the merchant explicitly configured deliveryFee > 0!
   const cartVendor = state.vendors.find((v) => v.id === uiState.cartVendorId) || selectedVendor;
   const cartSubtotal = uiState.cart.reduce((sum, item) => sum + item.price * item.qty, 0);
   const rawVendorFee = Number(cartVendor ? cartVendor.deliveryFee : 0);
   const cartDelivery = uiState.cart.length > 0 && rawVendorFee > 0 ? rawVendorFee : 0;
   const cartTotal = cartSubtotal + cartDelivery;
-  const needsPhoneBinding = !currentUser.phoneVerified || !currentUser.phone;
+
+  const isFullySignedIn = Boolean(authUser && studentProfile && studentProfile.phone);
 
   return `
     <button class="back-nav-btn" data-action="back-to-vendors">
@@ -226,35 +262,21 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
       <section class="section-card">
         <div style="padding-bottom:1rem; margin-bottom:1rem; border-bottom:2px solid #f1f5f9;">
           <div class="vendor-head">
-            <div class="vendor-emoji" style="width:54px; height:54px; font-size:2rem;">${esc(selectedVendor.emoji)}</div>
+            <div class="vendor-emoji" style="width:54px; height:54px; font-size:2rem;">${esc(selectedVendor.emoji || '🍱')}</div>
             <div>
               <h2 style="font-size:1.22rem; font-weight:800;">${esc(localizeField(lang, selectedVendor.name))}</h2>
               <div class="vendor-cat" style="margin-top:0.15rem;">${esc(localizeField(lang, selectedVendor.categoryTag))}</div>
-              <div class="tag-row" style="margin-top:0.5rem;">
-                <span class="tag ${selectedVendor.mode === 'daily_cutoff' ? 'mode-daily' : 'mode-cod'}">
-                  ${esc(translate(lang, selectedVendor.mode === 'daily_cutoff' ? 'badgeDailyMode' : 'badgeCodMode'))}
-                </span>
-                <span class="tag halal">
-                  ${esc(translate(lang, selectedVendor.halal ? 'badgeHalal' : 'badgeNonHalal'))}
-                </span>
-                ${selectedCutoff.isCutoffMode
-                  ? selectedCutoff.isOpen
-                    ? `<span class="tag cutoff-open">⏰ ${esc(translate(lang, 'cutoffLabel'))} ${esc(selectedVendor.cutoffTime)} (${esc(translate(lang, 'cutoffRemaining', { time: formatCountdownText(lang, selectedCutoff.minsLeft) }))})</span>`
-                    : `<span class="tag cutoff-closed">⛔ ${esc(translate(lang, 'cutoffClosed'))}</span>`
-                  : `<span class="tag mode-cod">✓ ${esc(translate(lang, 'noCutoffNeeded'))}</span>`
-                }
+              <div style="font-size:0.8rem; color:#475569; margin-top:0.35rem;">
+                🕒 ${esc(translate(lang, 'hoursLabel'))}: ${esc(selectedVendor.openTime || '09:00')} - ${esc(selectedVendor.closeTime || '22:00')}
+                ${selectedVendor.todayNotice ? ` · <strong style="color:#b45309;">📢 ${esc(selectedVendor.todayNotice)}</strong>` : ''}
               </div>
             </div>
           </div>
-
-          <div class="vendor-schedule" style="margin-top:0.75rem;">
-            <div>🚚 <strong>${esc(translate(lang, 'deliveryScheduleLabel'))}:</strong> ${esc(localizeField(lang, selectedVendor.scheduleNote))}</div>
-            ${storeFee > 0 ? `
-              <div style="margin-top:0.2rem;">
-                💰 <strong>${esc(translate(lang, 'minOrderLabel'))}:</strong> ${esc(formatMoney(lang, storeFee))}
-              </div>
-            ` : ''}
-          </div>
+          ${storeFee > 0 ? `
+            <div class="vendor-schedule" style="margin-top:0.65rem;">
+              💰 <strong>${esc(translate(lang, 'deliveryFeeLabel'))}:</strong> ${esc(formatMoney(lang, storeFee))}
+            </div>
+          ` : ''}
         </div>
 
         <div class="section-head">
@@ -262,19 +284,13 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
           <span class="section-sub">${esc(translate(lang, 'menuDishCount', { count: activeDishes.length }))}</span>
         </div>
 
-        ${!selectedCutoff.isOpen ? `
-          <div class="guard-alert" style="margin-bottom: 0.9rem;">
-            ⛔ ${esc(translate(lang, 'menuClosedNotice'))}
-          </div>
-        ` : ''}
-
         <div class="dish-list">
           ${activeDishes.map((dish) => {
-            const isTop = topIds.includes(dish.id);
+            const isTop = topIds.includes(dish.id) && (dish.soldCount || 0) > 0;
             return `
               <div class="dish-card">
                 <div class="dish-top">
-                  <div class="dish-icon">${esc(dish.emoji)}</div>
+                  <div class="dish-icon">${esc(dish.emoji || '🍲')}</div>
                   <div>
                     <div class="dish-title">${esc(localizeField(lang, dish.name))}</div>
                     <div class="tag-row" style="margin-top:0.25rem;">
@@ -283,7 +299,7 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
                         ${esc(translate(lang, 'soldCountText', { count: dish.soldCount || 0 }))}
                       </span>
                     </div>
-                    <div class="dish-desc">${esc(localizeField(lang, dish.desc))}</div>
+                    ${localizeField(lang, dish.desc) ? `<div class="dish-desc">${esc(localizeField(lang, dish.desc))}</div>` : ''}
                   </div>
                 </div>
                 <div class="dish-footer">
@@ -293,7 +309,6 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
                     data-action="add-to-cart"
                     data-vendor-id="${esc(selectedVendor.id)}"
                     data-dish-id="${esc(dish.id)}"
-                    ${!selectedCutoff.isOpen ? 'disabled' : ''}
                   >
                     + ${esc(translate(lang, 'addToCartBtn'))}
                   </button>
@@ -304,7 +319,7 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
         </div>
       </section>
 
-      <!-- Right Basket & Checkout Panel -->
+      <!-- Right Basket -->
       <aside class="section-card basket-card">
         <div class="section-head">
           <h2>🧺 ${esc(translate(lang, 'cartTitle'))}</h2>
@@ -317,7 +332,7 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
           <p class="section-sub" style="padding: 1rem 0;">${esc(translate(lang, 'cartEmpty'))}</p>
         ` : `
           <div style="font-size:0.8rem; font-weight:700; color:#008746; margin-bottom:0.5rem;">
-            ${esc(translate(lang, 'cartVendorNotice', { vendor: localizeField(lang, cartVendor ? cartVendor.name : '') }))}
+            ${esc(translate(lang, 'cartVendorNotice', { vendor: localizeField(lang, cartVendor.name) }))}
           </div>
 
           <div>
@@ -348,18 +363,6 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
           </div>
 
           <div class="form-group">
-            <label for="checkout-pay">${esc(translate(lang, 'cartPaymentMethodLabel'))}</label>
-            <select id="checkout-pay" class="form-control" data-bind="checkoutPaymentMethod">
-              <option value="cod_cash" ${uiState.checkoutPaymentMethod === 'cod_cash' ? 'selected' : ''}>
-                ${esc(translate(lang, 'payMethodCodCash'))}
-              </option>
-              <option value="qr_wallet" ${uiState.checkoutPaymentMethod === 'qr_wallet' ? 'selected' : ''}>
-                ${esc(translate(lang, 'payMethodQrWallet'))}
-              </option>
-            </select>
-          </div>
-
-          <div class="form-group">
             <label for="checkout-note">${esc(translate(lang, 'cartNoteLabel'))}</label>
             <input
               id="checkout-note"
@@ -378,7 +381,7 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
                 <span>${esc(formatMoney(lang, cartSubtotal))}</span>
               </div>
               <div class="summary-line">
-                <span>${esc(translate(lang, 'cartDeliveryFeeLabel'))}</span>
+                <span>${esc(translate(lang, 'deliveryFeeLabel'))}</span>
                 <span>${esc(formatMoney(lang, cartDelivery))}</span>
               </div>
             ` : ''}
@@ -388,16 +391,13 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
             </div>
           </div>
 
-          ${needsPhoneBinding ? `
-            <div class="guard-alert">
-              📱 ${esc(translate(lang, 'cartPhoneGuardWarn'))}
-            </div>
-            <button class="btn-orange btn-block" data-action="open-auth-modal">
-              📱 ${esc(translate(lang, 'cartBindAndOrderBtn'))}
+          ${!isFullySignedIn ? `
+            <button class="btn-orange btn-block" style="margin-top:0.85rem;" data-action="open-auth-modal">
+              🔐 ${esc(translate(lang, 'authSignInBtn'))}
             </button>
           ` : `
-            <button class="btn-primary btn-block" style="margin-top:0.85rem;" data-action="submit-order">
-              🚀 ${esc(translate(lang, 'cartSubmitBtn'))}
+            <button class="btn-primary btn-block" style="margin-top:0.85rem;" data-action="open-qr-pay-modal">
+              📲 ${esc(translate(lang, 'cartProceedQrBtn'))}
             </button>
           `}
         `}
@@ -406,12 +406,12 @@ function renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState }) 
   `;
 }
 
-// Step 3: Live Orders & Real OpenStreetMap Rider Tracking
-function renderMyOrdersScreen({ lang, state, currentUser }) {
+// Step 3: Student Live Order Tracker (Live Rider GPS Map ONLY shown when status === 'delivering'!)
+function renderMyOrdersScreen({ lang, state, authUser }) {
   const spots = getCampusSpots(state);
-  const myOrders = state.orders.filter(
-    (o) => o.studentUid === currentUser.uid || currentUser.uid.startsWith('guest-')
-  );
+  const myOrders = authUser
+    ? state.orders.filter((o) => o.studentUid === authUser.uid)
+    : [];
 
   return `
     <button class="back-nav-btn" data-action="back-to-vendors">
@@ -423,12 +423,16 @@ function renderMyOrdersScreen({ lang, state, currentUser }) {
         <h2>🛰️ ${esc(translate(lang, 'myOrdersTitle'))}</h2>
       </div>
 
-      ${myOrders.length === 0 ? `
+      ${!authUser ? `
+        <p class="section-sub" style="margin-bottom:0.85rem;">${esc(translate(lang, 'authNeedLoginToast'))}</p>
+        <button class="btn-primary btn-sm" data-action="open-auth-modal">🔐 ${esc(translate(lang, 'authSignInBtn'))}</button>
+      ` : myOrders.length === 0 ? `
         <p class="section-sub">${esc(translate(lang, 'myOrdersEmpty'))}</p>
       ` : myOrders.map((order) => {
         const vendor = state.vendors.find((v) => v.id === order.vendorId);
         const spot = spots.find((s) => s.id === order.spotId) || spots[0];
-        const showLiveMap = order.status === 'delivering' || order.status === 'delivered_unpaid';
+        // CRITICAL PRIVACY & BATCH RULE: Only show live rider GPS map once status === 'delivering'!
+        const showLiveMap = order.status === 'delivering';
 
         return `
           <div class="order-track-card">
@@ -441,7 +445,9 @@ function renderMyOrdersScreen({ lang, state, currentUser }) {
               </div>
               <div style="display:flex; align-items:center; gap:0.5rem;">
                 <span class="tag mode-daily">🔑 ${esc(translate(lang, 'orderPinLabel'))}: ${esc(order.pin)}</span>
-                <span class="status-badge status-${esc(order.status)}">${esc(getStatusLabel(lang, order.status))}</span>
+                <span class="status-badge status-${esc(order.status === 'awaiting_verify' ? 'delivered_unpaid' : order.status)}">
+                  ${esc(getStatusLabel(lang, order.status))}
+                </span>
               </div>
             </div>
 
@@ -455,34 +461,18 @@ function renderMyOrdersScreen({ lang, state, currentUser }) {
 
             <div style="font-size:0.84rem; color:#334155; display:grid; gap:0.25rem;">
               <div>📍 <strong>${esc(translate(lang, 'orderSpotLabel'))}:</strong> ${esc(localizeField(lang, spot.name))}</div>
-              <div>💳 <strong>${esc(translate(lang, 'orderPayMethodTag'))}:</strong> ${esc(translate(lang, order.paymentMethod === 'qr_wallet' ? 'payMethodQrWallet' : 'payMethodCodCash'))}</div>
               <div>🍽️ ${order.items.map((it) => `${esc(localizeField(lang, it.name))} × ${it.qty}`).join(' · ')} — <strong>${esc(formatMoney(lang, order.total))}</strong></div>
             </div>
 
-            ${order.status === 'delivered_unpaid' ? `
+            ${order.status === 'completed' && order.deliveryProof ? `
               <div class="proof-unlocked-box">
-                <div style="font-weight:800; color:#065f46; margin-bottom:0.35rem;">
+                <div style="font-weight:800; color:#065f46; margin-bottom:0.25rem;">
                   ✅ ${esc(translate(lang, 'riderProofCardTitle'))}
                 </div>
-                ${order.deliveryProof ? `
-                  <div style="font-size:0.82rem; color:#047857; margin-bottom:0.65rem;">
-                    <div>🕒 ${esc(translate(lang, 'riderProofTime'))}: ${esc(order.deliveryProof.time)}</div>
-                    <div>📸 ${esc(translate(lang, 'riderProofNote'))}: ${esc(localizeField(lang, order.deliveryProof.note))}</div>
-                  </div>
-                ` : ''}
-                ${order.studentMarkedPaid ? `
-                  <div style="font-weight:700; color:#0369a1; font-size:0.86rem;">
-                    ⏳ ${esc(translate(lang, 'studentPaidWaitingRider'))}
-                  </div>
-                ` : `
-                  <button class="btn-primary btn-block" data-action="student-confirm-pay" data-order-id="${esc(order.id)}">
-                    💳 ${esc(translate(lang, 'studentPayNowBtn'))} (${esc(formatMoney(lang, order.total))})
-                  </button>
-                `}
-              </div>
-            ` : order.status !== 'completed' ? `
-              <div class="payment-lock-box">
-                🔒 ${esc(translate(lang, 'paymentLockedHint'))}
+                <div style="font-size:0.82rem; color:#047857;">
+                  🕒 ${esc(translate(lang, 'riderProofTime'))}: ${esc(order.deliveryProof.time)}
+                  ${order.deliveryProof.note ? ` · 📝 ${esc(order.deliveryProof.note)}` : ''}
+                </div>
               </div>
             ` : ''}
           </div>
@@ -492,12 +482,12 @@ function renderMyOrdersScreen({ lang, state, currentUser }) {
   `;
 }
 
-export function renderStudentView({ lang, state, currentUser, uiState }) {
+export function renderStudentView({ lang, state, authUser, studentProfile, uiState }) {
   if (uiState.studentScreen === 'store') {
-    return renderSelectedVendorStoreScreen({ lang, state, currentUser, uiState });
+    return renderSelectedVendorStoreScreen({ lang, state, authUser, studentProfile, uiState });
   }
   if (uiState.studentScreen === 'orders') {
-    return renderMyOrdersScreen({ lang, state, currentUser });
+    return renderMyOrdersScreen({ lang, state, authUser });
   }
   return renderVendorDirectoryScreen({ lang, state, uiState });
 }

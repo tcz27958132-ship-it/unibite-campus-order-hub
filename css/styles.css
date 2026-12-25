@@ -444,6 +444,55 @@ button {
   box-shadow: 0 6px 18px rgba(0, 168, 89, 0.12);
 }
 
+/* Greyed-out / darkened Closed Vendor Card (unclickable) */
+.vendor-card.vendor-closed {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  filter: grayscale(100%);
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
+.vendor-card.vendor-closed:hover {
+  border-color: #cbd5e1;
+}
+
+.qr-preview-box {
+  width: 220px;
+  max-width: 100%;
+  margin: 0.65rem auto;
+  padding: 0.65rem;
+  border: 2px solid var(--border-light);
+  border-radius: 14px;
+  background: #ffffff;
+  text-align: center;
+}
+
+.qr-preview-box img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+}
+
+.receipt-thumb {
+  max-width: 120px;
+  max-height: 120px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  cursor: zoom-in;
+  display: block;
+  margin-top: 0.35rem;
+}
+
+.batch-spot-group {
+  border: 2px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  background: #f8fafc;
+}
+
 .vendor-head {
   display: flex;
   align-items: flex-start;

@@ -1,17 +1,17 @@
-// Pure Student Portal Controller (index.html)
-// - ZERO Merchant / Rider / Admin controls exposed on this page!
-// - ZERO cluttery "Cloud Real-Time Mode" developer badge!
-// - Step 1 on entry: Choose Vendor directly (or jump straight to a vendor via ?vendor=<id> WhatsApp link)
+// Student Portal Main Controller (index.html — UniMAP Pauh Putra)
+// - Default Language: Bahasa Melayu ('ms'), switchable to 'zh' & 'en'
+// - Mandatory Google Account Login before placing orders
+// - Checkout pops up Merchant's Uploaded QR Code for upfront payment + receipt image/ref proof
 
 import { getCampusSpots } from './seed-data.js';
-import { translate, localizeField, SUPPORTED_LANGS } from './i18n.js';
+import { translate, localizeField, formatMoney, SUPPORTED_LANGS, DEFAULT_USER_LANG } from './i18n.js';
 import { cloudStore } from './cloud-store.js';
-import { renderStudentView, getCutoffInfo } from './views/student-view.js';
+import { renderStudentView, evaluateVendorOpenState } from './views/student-view.js';
 import { mountAllLiveMaps, interpolateGps } from './campus-map.js';
+import { compressImageFile } from './image-utils.js';
 
-const LANG_KEY = 'unibite_lang_v1';
+const LANG_KEY = 'unibite_user_lang_v3';
 
-// Check if student clicked a direct vendor link shared in a WhatsApp group (?vendor=v-uncle-lim)
 const urlVendorParam = typeof window !== 'undefined'
   ? new URLSearchParams(window.location.search).get('vendor')
   : null;
@@ -19,17 +19,19 @@ const urlVendorParam = typeof window !== 'undefined'
 const uiState = {
   lang: SUPPORTED_LANGS.includes(localStorage.getItem(LANG_KEY))
     ? localStorage.getItem(LANG_KEY)
-    : 'zh',
-  studentScreen: urlVendorParam ? 'store' : 'vendors', // 'vendors' | 'store' | 'orders'
+    : DEFAULT_USER_LANG,
+  studentScreen: urlVendorParam ? 'store' : 'vendors',
   vendorFilter: 'all',
   selectedVendorId: urlVendorParam || null,
   cartVendorId: null,
   cart: [],
-  checkoutSpotId: 'spot-hostel-a',
-  checkoutPaymentMethod: 'cod_cash',
+  checkoutSpotId: 'unimap-kktar',
   checkoutNote: '',
   showAuthModal: false,
-  otpInput: '8888'
+  showQrPayModal: false,
+  receiptImageDataUrl: '',
+  receiptRefInput: '',
+  authErrorHint: false
 };
 
 function esc(str) {
@@ -47,19 +49,20 @@ function showToast(message) {
   el.className = 'toast';
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 3400);
+  setTimeout(() => el.remove(), 3600);
 }
 
-function setLanguage(nextLang) {
-  if (!SUPPORTED_LANGS.includes(nextLang)) return;
-  uiState.lang = nextLang;
-  localStorage.setItem(LANG_KEY, nextLang);
-  renderStudentApp();
+function isLocalhostDev() {
+  return typeof window !== 'undefined' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
 }
 
-function renderAuthModal(lang, state, currentUser) {
+function renderAuthModal(lang, state, authUser, studentProfile) {
   if (!uiState.showAuthModal) return '';
   const spots = getCampusSpots(state);
+  const nameVal = (studentProfile && studentProfile.name) || (authUser && authUser.displayName) || '';
+  const phoneVal = (studentProfile && studentProfile.phone) || '';
+  const spotVal = (studentProfile && studentProfile.defaultSpotId) || spots[0].id;
+
   return `
     <div class="modal-backdrop" data-action="backdrop-close">
       <div class="modal-card" onclick="event.stopPropagation()">
@@ -69,66 +72,127 @@ function renderAuthModal(lang, state, currentUser) {
         </div>
         <p class="section-sub" style="margin-bottom:0.9rem;">${esc(translate(lang, 'authModalDesc'))}</p>
 
-        <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.9rem;">
-          <button class="btn-primary btn-sm" data-action="google-quick-signin">
-            🌐 ${esc(translate(lang, 'authSignInGoogleBtn'))}
+        ${!authUser ? `
+          <button class="btn-primary btn-block" data-action="student-google-login">
+            🌐 ${esc(translate(lang, 'authGoogleActionBtn'))}
           </button>
-          <button class="btn-secondary btn-sm" data-action="switch-guest-mode">
-            👤 ${esc(translate(lang, 'authContinueGuestBtn'))}
-          </button>
-        </div>
 
-        <div class="form-group">
-          <label for="auth-name-input">${esc(translate(lang, 'authStudentNameLabel'))}</label>
-          <input
-            id="auth-name-input"
-            type="text"
-            class="form-control"
-            value="${esc(localizeField(lang, currentUser.name))}"
-            placeholder="${esc(translate(lang, 'authStudentNamePlaceholder'))}"
-          />
-        </div>
+          ${uiState.authErrorHint ? `
+            <div class="guard-alert" style="margin-top:0.85rem;">
+              ℹ️ ${esc(translate(lang, 'authDomainHelp'))}
+            </div>
+          ` : ''}
 
-        <div class="form-group">
-          <label for="auth-phone-input">${esc(translate(lang, 'authPhoneLabel'))}</label>
-          <div style="display:flex; gap:0.5rem;">
-            <input
-              id="auth-phone-input"
-              type="tel"
-              class="form-control"
-              value="${esc(currentUser.phone || '')}"
-              placeholder="${esc(translate(lang, 'authPhonePlaceholder'))}"
-            />
-            <button class="btn-secondary btn-sm" style="white-space:nowrap;" data-action="send-demo-otp">
-              ${esc(translate(lang, 'authSendOtpBtn'))}
-            </button>
+          ${isLocalhostDev() ? `
+            <div style="margin-top:1.1rem; padding-top:0.9rem; border-top:1px dashed #cbd5e1;">
+              <div style="font-size:0.78rem; color:#64748b; margin-bottom:0.4rem;">${esc(translate(lang, 'devLocalLoginTitle'))}</div>
+              <div style="display:flex; gap:0.45rem;">
+                <input id="dev-student-email" type="email" class="form-control" placeholder="${esc(translate(lang, 'devLocalEmailPlaceholder'))}" />
+                <button class="btn-secondary btn-sm" style="white-space:nowrap;" data-action="dev-local-login">${esc(translate(lang, 'devLocalLoginBtn'))}</button>
+              </div>
+            </div>
+          ` : ''}
+        ` : `
+          <div style="background:#f0fdf4; border:1px solid #86efac; padding:0.55rem 0.75rem; border-radius:8px; font-size:0.82rem; display:flex; justify-content:space-between; align-items:center; margin-bottom:0.8rem;">
+            <span>🌐 <strong>${esc(authUser.email)}</strong></span>
+            <button class="btn-danger-outline btn-sm" data-action="student-logout">${esc(translate(lang, 'authLogoutBtn'))}</button>
           </div>
+
+          <div class="form-group">
+            <label for="stu-name-input">${esc(translate(lang, 'authNameLabel'))}</label>
+            <input id="stu-name-input" type="text" class="form-control" value="${esc(nameVal)}" placeholder="${esc(translate(lang, 'authNamePlaceholder'))}" />
+          </div>
+
+          <div class="form-group">
+            <label for="stu-phone-input">${esc(translate(lang, 'authPhoneLabel'))}</label>
+            <input id="stu-phone-input" type="tel" class="form-control" value="${esc(phoneVal)}" placeholder="${esc(translate(lang, 'authPhonePlaceholder'))}" />
+          </div>
+
+          <div class="form-group">
+            <label for="stu-spot-select">${esc(translate(lang, 'authDefaultSpotLabel'))}</label>
+            <select id="stu-spot-select" class="form-control">
+              ${spots.map((s) => `
+                <option value="${esc(s.id)}" ${spotVal === s.id ? 'selected' : ''}>
+                  ${esc(localizeField(lang, s.name))}
+                </option>
+              `).join('')}
+            </select>
+          </div>
+
+          <button class="btn-primary btn-block" style="margin-top:1rem;" data-action="save-student-profile">
+            ✅ ${esc(translate(lang, 'authSaveProfileBtn'))}
+          </button>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function renderQrCheckoutModal(lang, state) {
+  if (!uiState.showQrPayModal) return '';
+  const vendor = state.vendors.find((v) => v.id === uiState.cartVendorId);
+  if (!vendor) return '';
+
+  const subtotal = uiState.cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const rawFee = Number(vendor.deliveryFee || 0);
+  const total = subtotal + (rawFee > 0 ? rawFee : 0);
+
+  return `
+    <div class="modal-backdrop" data-action="backdrop-close">
+      <div class="modal-card" onclick="event.stopPropagation()">
+        <div class="modal-head">
+          <h3>📲 ${esc(translate(lang, 'qrPayModalTitle'))}</h3>
+          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+        </div>
+        <p class="section-sub" style="margin-bottom:0.8rem;">${esc(translate(lang, 'qrPayModalDesc'))}</p>
+
+        <div style="text-align:center; background:#f0fdf4; border:2px solid #86efac; border-radius:12px; padding:0.9rem; margin-bottom:0.85rem;">
+          <div style="font-size:0.82rem; color:#15803d; font-weight:700;">${esc(translate(lang, 'qrAmountToPay'))}</div>
+          <div style="font-size:1.55rem; font-weight:900; color:#065f46; margin-bottom:0.5rem;">${esc(formatMoney(lang, total))}</div>
+
+          ${vendor.qrCodeDataUrl ? `
+            <div class="qr-preview-box" style="margin:0.4rem auto;">
+              <img src="${esc(vendor.qrCodeDataUrl)}" alt="Merchant QR Code" />
+            </div>
+            <a
+              href="${esc(vendor.qrCodeDataUrl)}"
+              download="QR-${esc(localizeField(lang, vendor.name))}.jpg"
+              class="btn-secondary btn-sm"
+              style="text-decoration:none; display:inline-block; margin-top:0.4rem;"
+            >
+              ⬇️ ${esc(translate(lang, 'qrDownloadBtn'))}
+            </a>
+          ` : `
+            <div class="guard-alert">${esc(translate(lang, 'qrNoMerchantQrToast'))}</div>
+          `}
         </div>
 
         <div class="form-group">
-          <label for="auth-otp-input">${esc(translate(lang, 'authOtpLabel'))}</label>
+          <label for="qr-receipt-file">📸 ${esc(translate(lang, 'qrUploadReceiptLabel'))}</label>
+          <input id="qr-receipt-file" type="file" accept="image/*" class="form-control" data-action="upload-receipt-proof" />
+          ${uiState.receiptImageDataUrl ? `
+            <img src="${esc(uiState.receiptImageDataUrl)}" alt="Receipt Preview" class="receipt-thumb" />
+          ` : ''}
+        </div>
+
+        <div class="form-group">
+          <label for="qr-ref-input">${esc(translate(lang, 'qrRefNumberLabel'))}</label>
           <input
-            id="auth-otp-input"
+            id="qr-ref-input"
             type="text"
             class="form-control"
-            value="${esc(uiState.otpInput)}"
-            placeholder="${esc(translate(lang, 'authOtpPlaceholder'))}"
+            value="${esc(uiState.receiptRefInput)}"
+            placeholder="${esc(translate(lang, 'qrRefNumberPlaceholder'))}"
           />
         </div>
 
-        <div class="form-group">
-          <label for="auth-spot-select">${esc(translate(lang, 'authDefaultSpotLabel'))}</label>
-          <select id="auth-spot-select" class="form-control">
-            ${spots.map((s) => `
-              <option value="${esc(s.id)}" ${currentUser.defaultSpotId === s.id ? 'selected' : ''}>
-                ${esc(localizeField(lang, s.name))}
-              </option>
-            `).join('')}
-          </select>
-        </div>
-
-        <button class="btn-primary btn-block" style="margin-top:1rem;" data-action="save-phone-binding">
-          ✅ ${esc(translate(lang, 'authSaveProfileBtn'))}
+        <button
+          class="btn-primary btn-block"
+          style="margin-top:1rem;"
+          data-action="confirm-qr-paid-submit"
+          ${!vendor.qrCodeDataUrl ? 'disabled' : ''}
+        >
+          ✅ ${esc(translate(lang, 'qrConfirmSubmitOrderBtn'))}
         </button>
       </div>
     </div>
@@ -144,12 +208,12 @@ export function renderStudentApp() {
   document.title = translate(lang, 'pageTitle');
 
   const state = cloudStore.getState();
-  const currentUser = cloudStore.getCurrentUser();
-  const activeMyOrdersCount = state.orders.filter(
-    (o) =>
-      (o.studentUid === currentUser.uid || currentUser.uid.startsWith('guest-')) &&
-      o.status !== 'completed'
-  ).length;
+  const authUser = cloudStore.getAuthUser();
+  const studentProfile = authUser ? cloudStore.getStudentProfile(authUser.uid) : null;
+
+  const activeMyOrdersCount = authUser
+    ? state.orders.filter((o) => o.studentUid === authUser.uid && o.status !== 'completed').length
+    : 0;
 
   root.innerHTML = `
     <header class="top-navbar">
@@ -179,26 +243,24 @@ export function renderStudentApp() {
           </button>
 
           <button class="auth-btn" data-action="open-auth-modal">
-            <span>${currentUser.authType === 'google' ? '🌐' : '👤'} ${esc(localizeField(lang, currentUser.name))}</span>
-            <span class="phone-pill ${currentUser.phoneVerified ? 'ok' : 'warn'}">
-              ${esc(translate(lang, currentUser.phoneVerified ? 'authPhoneBound' : 'authPhoneUnbound'))}
-            </span>
+            <span>🌐 ${esc(authUser ? (studentProfile?.name || authUser.displayName) : translate(lang, 'authSignInBtn'))}</span>
           </button>
 
           <div class="lang-switcher" role="group" aria-label="${esc(translate(lang, 'langGroupAria'))}">
+            <button class="lang-btn ${lang === 'ms' ? 'active' : ''}" data-action="set-lang" data-lang="ms">Bahasa Melayu</button>
             <button class="lang-btn ${lang === 'zh' ? 'active' : ''}" data-action="set-lang" data-lang="zh">中文</button>
             <button class="lang-btn ${lang === 'en' ? 'active' : ''}" data-action="set-lang" data-lang="en">English</button>
-            <button class="lang-btn ${lang === 'ms' ? 'active' : ''}" data-action="set-lang" data-lang="ms">Bahasa Melayu</button>
           </div>
         </div>
       </div>
     </header>
 
     <main class="main-container">
-      ${renderStudentView({ lang, state, currentUser, uiState })}
+      ${renderStudentView({ lang, state, authUser, studentProfile, uiState })}
     </main>
 
-    ${renderAuthModal(lang, state, currentUser)}
+    ${renderAuthModal(lang, state, authUser, studentProfile)}
+    ${renderQrCheckoutModal(lang, state)}
   `;
 
   if (uiState.studentScreen === 'orders') {
@@ -206,16 +268,22 @@ export function renderStudentApp() {
   }
 }
 
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
 
   const action = btn.dataset.action;
   const lang = uiState.lang;
   const state = cloudStore.getState();
+  const authUser = cloudStore.getAuthUser();
+  const studentProfile = authUser ? cloudStore.getStudentProfile(authUser.uid) : null;
 
   if (action === 'set-lang') {
-    setLanguage(btn.dataset.lang);
+    if (SUPPORTED_LANGS.includes(btn.dataset.lang)) {
+      uiState.lang = btn.dataset.lang;
+      localStorage.setItem(LANG_KEY, uiState.lang);
+      renderStudentApp();
+    }
     return;
   }
 
@@ -226,7 +294,10 @@ document.addEventListener('click', (e) => {
   }
 
   if (action === 'open-vendor-store') {
-    uiState.selectedVendorId = btn.dataset.vendorId;
+    const vid = btn.dataset.vendorId;
+    const vendor = state.vendors.find((v) => v.id === vid);
+    if (!vendor || !evaluateVendorOpenState(vendor).isOpen) return;
+    uiState.selectedVendorId = vid;
     uiState.studentScreen = 'store';
     window.scrollTo({ top: 0, behavior: 'smooth' });
     renderStudentApp();
@@ -245,15 +316,77 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  if (action === 'open-auth-modal') {
+    uiState.showAuthModal = true;
+    renderStudentApp();
+    return;
+  }
+
+  if (action === 'close-modals' || action === 'backdrop-close') {
+    uiState.showAuthModal = false;
+    uiState.showQrPayModal = false;
+    renderStudentApp();
+    return;
+  }
+
+  if (action === 'student-google-login') {
+    const res = await cloudStore.signInWithGoogle();
+    if (!res.ok) {
+      uiState.authErrorHint = true;
+      renderStudentApp();
+    }
+    return;
+  }
+
+  if (action === 'dev-local-login') {
+    const emailEl = document.getElementById('dev-student-email');
+    const val = (emailEl ? emailEl.value : '').trim();
+    if (val) cloudStore.devLocalSignIn(val, val.split('@')[0]);
+    return;
+  }
+
+  if (action === 'student-logout') {
+    await cloudStore.signOutAccount();
+    uiState.showAuthModal = false;
+    renderStudentApp();
+    return;
+  }
+
+  if (action === 'save-student-profile') {
+    const nameStr = (document.getElementById('stu-name-input')?.value || '').trim();
+    const phoneStr = (document.getElementById('stu-phone-input')?.value || '').trim();
+    const spotVal = document.getElementById('stu-spot-select')?.value || 'unimap-kktar';
+
+    if (!nameStr || phoneStr.replace(/\D/g, '').length < 8) {
+      showToast(translate(lang, 'authInvalidPhoneToast'));
+      return;
+    }
+
+    const res = await cloudStore.saveStudentProfile({
+      name: nameStr,
+      phone: phoneStr,
+      defaultSpotId: spotVal
+    });
+
+    if (!res.ok && res.reason === 'blocked') {
+      showToast(translate(lang, 'authBlockedWarning'));
+      return;
+    }
+
+    uiState.checkoutSpotId = spotVal;
+    uiState.showAuthModal = false;
+    showToast(translate(lang, 'authProfileSavedToast'));
+    renderStudentApp();
+    return;
+  }
+
   if (action === 'add-to-cart') {
     const vendorId = btn.dataset.vendorId;
     const dishId = btn.dataset.dishId;
     const vendor = state.vendors.find((v) => v.id === vendorId);
-    if (!vendor) return;
-    const cutoff = getCutoffInfo(vendor);
-    if (!cutoff.isOpen) return;
+    if (!vendor || !evaluateVendorOpenState(vendor).isOpen) return;
 
-    const dish = vendor.dishVault.find((d) => d.id === dishId);
+    const dish = (vendor.dishVault || []).find((d) => d.id === dishId);
     if (!dish) return;
 
     if (uiState.cart.length > 0 && uiState.cartVendorId !== vendorId) {
@@ -285,12 +418,8 @@ document.addEventListener('click', (e) => {
     const item = uiState.cart.find((c) => c.dishId === dishId);
     if (!item) return;
     item.qty += delta;
-    if (item.qty <= 0) {
-      uiState.cart = uiState.cart.filter((c) => c.dishId !== dishId);
-    }
-    if (uiState.cart.length === 0) {
-      uiState.cartVendorId = null;
-    }
+    if (item.qty <= 0) uiState.cart = uiState.cart.filter((c) => c.dishId !== dishId);
+    if (uiState.cart.length === 0) uiState.cartVendorId = null;
     renderStudentApp();
     return;
   }
@@ -302,186 +431,109 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  if (action === 'open-auth-modal') {
-    uiState.showAuthModal = true;
-    renderStudentApp();
-    return;
-  }
-
-  if (action === 'close-modals' || action === 'backdrop-close') {
-    uiState.showAuthModal = false;
-    renderStudentApp();
-    return;
-  }
-
-  if (action === 'google-quick-signin') {
-    cloudStore.signInWithGoogleAccount().then(() => renderStudentApp());
-    return;
-  }
-
-  if (action === 'switch-guest-mode') {
-    cloudStore.switchToGuestMode().then(() => {
-      uiState.showAuthModal = false;
-      renderStudentApp();
-    });
-    return;
-  }
-
-  if (action === 'send-demo-otp') {
-    uiState.otpInput = '8888';
-    showToast(translate(lang, 'authOtpSentToast'));
-    renderStudentApp();
-    return;
-  }
-
-  if (action === 'save-phone-binding') {
-    const nameEl = document.getElementById('auth-name-input');
-    const phoneEl = document.getElementById('auth-phone-input');
-    const otpEl = document.getElementById('auth-otp-input');
-    const spotEl = document.getElementById('auth-spot-select');
-
-    const nameStr = (nameEl ? nameEl.value : '').trim();
-    const phoneStr = (phoneEl ? phoneEl.value : '').trim();
-    const otpStr = (otpEl ? otpEl.value : '').trim();
-    const digits = phoneStr.replace(/\D/g, '');
-
-    if (!nameStr || digits.length < 8) {
-      showToast(translate(lang, 'authInvalidPhoneToast'));
-      return;
-    }
-    if (otpStr !== '8888') {
-      showToast(translate(lang, 'authInvalidOtpToast'));
-      return;
-    }
-
-    const res = cloudStore.bindPhoneAndProfile({
-      nameStr,
-      phoneStr,
-      defaultSpotId: spotEl ? spotEl.value : 'spot-hostel-a',
-      promoteToGoogle: true
-    });
-
-    if (!res.ok && res.reason === 'blocked') {
-      showToast(translate(lang, 'authBlockedWarning'));
-      return;
-    }
-
-    uiState.checkoutSpotId = res.user.defaultSpotId;
-    uiState.showAuthModal = false;
-    showToast(translate(lang, 'authBindSuccessToast'));
-    renderStudentApp();
-    return;
-  }
-
-  if (action === 'submit-order') {
-    const user = cloudStore.getCurrentUser();
-    if (!user.phoneVerified || !user.phone) {
+  if (action === 'open-qr-pay-modal') {
+    if (!authUser || !studentProfile || !studentProfile.phone) {
+      showToast(translate(lang, 'authNeedLoginToast'));
       uiState.showAuthModal = true;
       renderStudentApp();
       return;
     }
-    if (user.blocked) {
+    if (studentProfile.blocked) {
       showToast(translate(lang, 'authBlockedWarning'));
       return;
     }
+    const vendor = state.vendors.find((v) => v.id === uiState.cartVendorId);
+    if (!vendor) return;
+    if (!vendor.qrCodeDataUrl) {
+      showToast(translate(lang, 'qrNoMerchantQrToast'));
+      return;
+    }
+    uiState.showQrPayModal = true;
+    renderStudentApp();
+    return;
+  }
 
+  if (action === 'confirm-qr-paid-submit') {
+    if (!authUser || !studentProfile) return;
     const vendor = state.vendors.find((v) => v.id === uiState.cartVendorId);
     if (!vendor || uiState.cart.length === 0) return;
 
-    const cutoff = getCutoffInfo(vendor);
-    if (!cutoff.isOpen) {
-      showToast(translate(lang, 'menuClosedNotice'));
+    const refVal = (document.getElementById('qr-ref-input')?.value || uiState.receiptRefInput).trim();
+    if (!uiState.receiptImageDataUrl && !refVal) {
+      showToast(translate(lang, 'qrMissingProofToast'));
       return;
     }
 
     const spots = getCampusSpots(state);
     const destSpot = spots.find((s) => s.id === uiState.checkoutSpotId) || spots[0];
     const subtotal = uiState.cart.reduce((s, i) => s + i.price * i.qty, 0);
-    // ONLY charge delivery fee if vendor explicitly wrote deliveryFee > 0!
     const rawFee = Number(vendor.deliveryFee || 0);
     const deliveryFee = rawFee > 0 ? rawFee : 0;
     const total = subtotal + deliveryFee;
 
     const now = new Date();
     const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const orderId = String(2082 + state.orders.length);
+    const orderId = String(1001 + state.orders.length + Math.floor(Math.random() * 90));
     const pin = String(Math.floor(1000 + Math.random() * 9000));
-
-    const noteObj = uiState.checkoutNote.trim()
-      ? {
-          zh: uiState.checkoutNote.trim(),
-          en: uiState.checkoutNote.trim(),
-          ms: uiState.checkoutNote.trim()
-        }
-      : null;
-
     const initialPos = interpolateGps(vendor.kitchenLat, vendor.kitchenLng, destSpot.lat, destSpot.lng, 0);
 
-    cloudStore.mutate((draft) => {
-      draft.orders.unshift({
-        id: orderId,
-        pin,
-        studentUid: user.uid,
-        studentName: structuredClone(user.name),
-        studentPhone: user.phone,
-        studentTrust: user.trustScore,
-        vendorId: vendor.id,
-        vendorName: structuredClone(vendor.name),
-        riderName: structuredClone(vendor.riderName),
-        spotId: uiState.checkoutSpotId,
-        paymentMethod: uiState.checkoutPaymentMethod,
-        note: noteObj,
-        items: structuredClone(uiState.cart),
-        subtotal,
-        deliveryFee,
-        total,
-        status: 'pending',
-        riderProgress: 0,
-        riderLat: initialPos.lat,
-        riderLng: initialPos.lng,
-        usingRealGps: false,
-        lastGpsTimestamp: Date.now(),
-        deliveryProof: null,
-        studentMarkedPaid: false,
-        createdAt: timeStr
-      });
-
-      const vDraft = draft.vendors.find((v) => v.id === vendor.id);
-      if (vDraft) {
-        for (const item of uiState.cart) {
-          const dDraft = vDraft.dishVault.find((d) => d.id === item.dishId);
-          if (dDraft) {
-            dDraft.soldCount = (dDraft.soldCount || 0) + item.qty;
-          }
-        }
-      }
+    await cloudStore.createOrder({
+      id: orderId,
+      pin,
+      studentUid: authUser.uid,
+      studentEmail: authUser.email,
+      studentName: studentProfile.name,
+      studentPhone: studentProfile.phone,
+      vendorId: vendor.id,
+      vendorName: structuredClone(vendor.name),
+      riderName: localizeField(lang, vendor.name),
+      spotId: uiState.checkoutSpotId,
+      note: uiState.checkoutNote.trim(),
+      items: structuredClone(uiState.cart),
+      subtotal,
+      deliveryFee,
+      total,
+      paymentProofImage: uiState.receiptImageDataUrl || '',
+      paymentRef: refVal,
+      status: 'awaiting_verify',
+      riderProgress: 0,
+      riderLat: initialPos.lat,
+      riderLng: initialPos.lng,
+      usingRealGps: false,
+      lastGpsTimestamp: Date.now(),
+      deliveryProof: null,
+      createdAt: timeStr
     });
 
     uiState.cart = [];
     uiState.cartVendorId = null;
     uiState.checkoutNote = '';
-    uiState.studentScreen = 'orders'; // Take student directly to their live order tracker!
+    uiState.receiptImageDataUrl = '';
+    uiState.receiptRefInput = '';
+    uiState.showQrPayModal = false;
+    uiState.studentScreen = 'orders';
     showToast(translate(lang, 'orderSuccessToast'));
-    renderStudentApp();
-    return;
   }
+});
 
-  if (action === 'student-confirm-pay') {
-    const orderId = btn.dataset.orderId;
-    cloudStore.mutate((draft) => {
-      const ord = draft.orders.find((o) => o.id === orderId);
-      if (ord && ord.status === 'delivered_unpaid') {
-        ord.studentMarkedPaid = true;
-      }
-    });
-    showToast(translate(lang, 'studentPaidToast'));
-    renderStudentApp();
+document.addEventListener('change', async (e) => {
+  const el = e.target;
+  if (el && el.dataset.action === 'upload-receipt-proof' && el.files && el.files[0]) {
+    try {
+      uiState.receiptImageDataUrl = await compressImageFile(el.files[0], 540, 0.78);
+      renderStudentApp();
+    } catch (_) {}
   }
 });
 
 document.addEventListener('input', (e) => {
   const el = e.target;
-  if (el && el.dataset.bind) {
+  if (!el) return;
+  if (el.id === 'qr-ref-input') {
+    uiState.receiptRefInput = el.value;
+    return;
+  }
+  if (el.dataset.bind) {
     uiState[el.dataset.bind] = el.value;
   }
 });

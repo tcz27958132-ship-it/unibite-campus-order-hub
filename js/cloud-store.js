@@ -1,50 +1,43 @@
-// Cloud Store Engine — Supports Google Cloud (Firebase Auth + Cloud Firestore) via js/firebase-config.js
-// Falls back cleanly to local cross-tab persistence until the founder pastes their Firebase config into js/firebase-config.js.
+// Per-Account Document Cloud Firestore Engine (Connected to Google Cloud Firebase Project: order-1314)
+// Architecture ("每一个账户一个独立云端文件"):
+//   - unibite_hub/merchant_<googleUid> : 1 consolidated document per Merchant Google Account (1 Google Account = 1 Store!)
+//   - unibite_hub/student_<googleUid>  : 1 consolidated document per Student Google Account
+//   - unibite_hub/order_<orderId>      : 1 real-time document per Order (linked to studentUid & vendorId)
+//   - unibite_hub/config_unimap        : UniMAP Pauh Putra campus drop-off points & founder admin settings
 
-import { createInitialState } from './seed-data.js';
+import { createEmptyPlatformState, DEFAULT_UNIMAP_SPOTS } from './seed-data.js';
 import { FIREBASE_CONFIG } from './firebase-config.js';
 
-const STORAGE_KEY = 'unibite_cloud_state_v2';
-const SESSION_KEY = 'unibite_student_session_v2';
-const CHANNEL_NAME = 'unibite_realtime_sync_v2';
+const LOCAL_CACHE_KEY = 'unibite_unimap_clean_v3';
+const LOCAL_AUTH_FALLBACK_KEY = 'unibite_local_auth_v3';
+const COLLECTION_NAME = 'unibite_hub';
+
+function generateRiderToken() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
 
 class CloudStore {
   constructor() {
     this.listeners = new Set();
-    this.state = this._loadLocalState();
-    this.session = this._loadSession();
+    this.state = this._loadCachedState();
+    this.authUser = this._loadFallbackAuth(); // { uid, email, displayName, photoURL } or null
+    this.authReady = false;
     this.isFirebaseLive = false;
-    this.firestoreDb = null;
-    this.firebaseAuth = null;
+    this.lastAuthError = null;
 
-    if (typeof BroadcastChannel !== 'undefined') {
-      this.channel = new BroadcastChannel(CHANNEL_NAME);
-      this.channel.onmessage = (event) => {
-        if (event.data && event.data.type === 'STATE_UPDATED') {
-          this.state = this._loadLocalState();
-          this._notify();
-        }
-      };
-    }
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('storage', (e) => {
-        if (e.key === STORAGE_KEY) {
-          this.state = this._loadLocalState();
-          this._notify();
-        }
-      });
-    }
-
-    if (FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId) {
-      this._initFirebase(FIREBASE_CONFIG);
-    }
+    this._fb = null;
+    this._initFirebase();
   }
 
-  _loadLocalState() {
+  _loadCachedState() {
     try {
       if (typeof localStorage !== 'undefined') {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(LOCAL_CACHE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && Array.isArray(parsed.vendors) && Array.isArray(parsed.orders)) {
@@ -53,94 +46,125 @@ class CloudStore {
         }
       }
     } catch (_) {}
-    const seed = createInitialState();
-    this._saveLocalState(seed, false);
-    return seed;
+    return createEmptyPlatformState();
   }
 
-  _saveLocalState(nextState, broadcast = true) {
-    this.state = nextState;
+  _saveCachedState() {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+        localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(this.state));
       }
     } catch (_) {}
-    if (broadcast && this.channel) {
-      this.channel.postMessage({ type: 'STATE_UPDATED', ts: Date.now() });
-    }
-    if (this.isFirebaseLive && this.firestoreDocRef && this._firestoreSetDoc) {
-      this._firestoreSetDoc(this.firestoreDocRef, {
-        payload: JSON.stringify(nextState),
-        updatedAt: Date.now()
-      }).catch(() => {});
-    }
-    this._notify();
   }
 
-  _loadSession() {
+  _loadFallbackAuth() {
     try {
-      if (typeof localStorage !== 'undefined') {
-        const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(LOCAL_AUTH_FALLBACK_KEY);
         if (raw) return JSON.parse(raw);
       }
     } catch (_) {}
-    return {
-      uid: 'google-uid-student-demo',
-      mode: 'google'
-    };
+    return null;
   }
 
-  _saveSession(nextSession) {
-    this.session = nextSession;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
-        localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
-      }
-    } catch (_) {}
-    this._notify();
-  }
+  async _initFirebase() {
+    if (typeof window === 'undefined' || !FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey) {
+      this.authReady = true;
+      this._notify();
+      return;
+    }
 
-  async _initFirebase(config) {
     try {
-      const [{ initializeApp }, { getFirestore, doc, onSnapshot, setDoc }, { getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously }] = await Promise.all([
+      const [
+        { initializeApp },
+        { getFirestore, collection, doc, onSnapshot, setDoc, deleteDoc },
+        { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+      ] = await Promise.all([
         import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
         import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js'),
         import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js')
       ]);
-      const app = initializeApp(config, 'unibite-cloud');
-      this.firestoreDb = getFirestore(app);
-      this.firebaseAuth = getAuth(app);
-      this._googleProvider = new GoogleAuthProvider();
-      this._signInWithPopup = signInWithPopup;
-      this._signInAnonymously = signInAnonymously;
-      this._firestoreSetDoc = setDoc;
-      this.firestoreDocRef = doc(this.firestoreDb, 'unibite_hub', 'campus_live_state');
 
-      onSnapshot(this.firestoreDocRef, (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data && data.payload) {
-            try {
-              const parsed = JSON.parse(data.payload);
-              this.state = parsed;
-              localStorage.setItem(STORAGE_KEY, data.payload);
-              this._notify();
-            } catch (_) {}
-          }
-        } else {
-          setDoc(this.firestoreDocRef, {
-            payload: JSON.stringify(this.state),
-            updatedAt: Date.now()
-          }).catch(() => {});
+      const app = initializeApp(FIREBASE_CONFIG, 'unibite-order-1314');
+      const db = getFirestore(app);
+      const auth = getAuth(app);
+      const googleProvider = new GoogleAuthProvider();
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+      this._fb = { db, auth, googleProvider, collection, doc, setDoc, deleteDoc, signInWithPopup, signOut };
+
+      // Listen to real Google Account auth state
+      onAuthStateChanged(auth, (user) => {
+        if (user) {
+          this.authUser = {
+            uid: user.uid,
+            email: user.email || '',
+            displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Google User'),
+            photoURL: user.photoURL || ''
+          };
+        } else if (!this._loadFallbackAuth()) {
+          this.authUser = null;
         }
+        this.authReady = true;
+        this._notify();
       });
 
-      this.isFirebaseLive = true;
-      this._notify();
+      // Real-time listener on per-account documents in collection `unibite_hub`
+      const colRef = collection(db, COLLECTION_NAME);
+      onSnapshot(
+        colRef,
+        (snapshot) => {
+          const vendors = [];
+          const users = [];
+          const orders = [];
+          let founderAdminPin = this.state.founderAdminPin || '9999';
+          let customSpots = this.state.customSpots || DEFAULT_UNIMAP_SPOTS;
+
+          snapshot.forEach((docSnap) => {
+            const id = docSnap.id;
+            const data = docSnap.data();
+            if (!data) return;
+
+            if (id.startsWith('merchant_') || data.docType === 'merchant') {
+              vendors.push(data);
+            } else if (id.startsWith('student_') || data.docType === 'student') {
+              users.push(data);
+            } else if (id.startsWith('order_') || data.docType === 'order') {
+              orders.push(data);
+            } else if (id === 'config_unimap' || data.docType === 'config') {
+              if (data.founderAdminPin) founderAdminPin = data.founderAdminPin;
+              if (Array.isArray(data.customSpots) && data.customSpots.length > 0) {
+                customSpots = data.customSpots;
+              }
+            }
+            // Note: old legacy `campus_live_state` document is intentionally ignored so zero fake data appears!
+          });
+
+          // Sort orders newest first
+          orders.sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0));
+          vendors.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+          this.state = {
+            founderAdminPin,
+            customSpots,
+            vendors,
+            users,
+            orders
+          };
+          this.isFirebaseLive = true;
+          this._saveCachedState();
+          this._notify();
+        },
+        (err) => {
+          console.warn('Firestore collection listener error:', err);
+          this.isFirebaseLive = false;
+          this._notify();
+        }
+      );
     } catch (err) {
-      console.warn('Firebase initialization skipped:', err);
-      this.isFirebaseLive = false;
+      console.warn('Firebase SDK load error:', err);
+      this.authReady = true;
+      this._notify();
     }
   }
 
@@ -151,7 +175,7 @@ class CloudStore {
 
   _notify() {
     for (const fn of this.listeners) {
-      fn(this.state, this.session);
+      fn(this.state, this.authUser);
     }
   }
 
@@ -159,127 +183,271 @@ class CloudStore {
     return this.state;
   }
 
-  getCurrentUser() {
-    if (this.session.mode === 'guest') {
-      const existing = this.state.users.find((u) => u.uid === this.session.uid);
-      if (existing) return existing;
-      return {
-        uid: this.session.uid || 'guest-temp',
-        authType: 'guest',
-        name: { zh: '游客同学', en: 'Guest Student', ms: 'Pelajar Tetamu' },
-        phone: '',
-        phoneVerified: false,
-        defaultSpotId: 'spot-hostel-a',
-        trustScore: 80,
-        blocked: false
-      };
-    }
-    return (
-      this.state.users.find((u) => u.uid === this.session.uid) ||
-      this.state.users[0]
-    );
+  getAuthUser() {
+    return this.authUser;
   }
 
-  async signInWithGoogleAccount(customNameStr) {
-    if (this.isFirebaseLive && this.firebaseAuth && this._signInWithPopup) {
+  // Real Google Sign-In via Firebase Authentication (order-1314)
+  async signInWithGoogle() {
+    this.lastAuthError = null;
+    if (this._fb && this._fb.signInWithPopup) {
       try {
-        const cred = await this._signInWithPopup(this.firebaseAuth, this._googleProvider);
-        const fbUser = cred.user;
-        this._ensureUserPartition(fbUser.uid, 'google', fbUser.displayName || customNameStr || 'Google Student');
-        this._saveSession({ uid: fbUser.uid, mode: 'google' });
-        return;
+        const result = await this._fb.signInWithPopup(this._fb.auth, this._fb.googleProvider);
+        const u = result.user;
+        this.authUser = {
+          uid: u.uid,
+          email: u.email || '',
+          displayName: u.displayName || (u.email ? u.email.split('@')[0] : 'Pengguna'),
+          photoURL: u.photoURL || ''
+        };
+        this._notify();
+        return { ok: true, user: this.authUser };
+      } catch (err) {
+        this.lastAuthError = err.code || err.message || 'auth-error';
+        return { ok: false, code: err.code || 'unknown', message: err.message || '' };
+      }
+    }
+    return { ok: false, code: 'sdk-not-loaded', message: 'Firebase Auth SDK not loaded' };
+  }
+
+  // Local dev test login fallback ONLY when testing on 127.0.0.1 if domain not whitelisted in Firebase Auth yet
+  devLocalSignIn(emailStr, displayNameStr) {
+    const cleanEmail = String(emailStr || '').trim().toLowerCase();
+    if (!cleanEmail) return { ok: false };
+    const safeUid = 'uid_' + cleanEmail.replace(/[^a-z0-9]/g, '_');
+    this.authUser = {
+      uid: safeUid,
+      email: cleanEmail,
+      displayName: displayNameStr || cleanEmail.split('@')[0],
+      photoURL: ''
+    };
+    try {
+      sessionStorage.setItem(LOCAL_AUTH_FALLBACK_KEY, JSON.stringify(this.authUser));
+    } catch (_) {}
+    this._notify();
+    return { ok: true, user: this.authUser };
+  }
+
+  async signOutAccount() {
+    try {
+      sessionStorage.removeItem(LOCAL_AUTH_FALLBACK_KEY);
+    } catch (_) {}
+    if (this._fb && this._fb.signOut) {
+      try {
+        await this._fb.signOut(this._fb.auth);
       } catch (_) {}
     }
-    const uid = this.session.mode === 'google' && this.session.uid
-      ? this.session.uid
-      : 'google-uid-student-demo';
-    if (customNameStr) {
-      this._ensureUserPartition(uid, 'google', customNameStr);
-    }
-    this._saveSession({ uid, mode: 'google' });
+    this.authUser = null;
+    this._notify();
   }
 
-  async switchToGuestMode() {
-    if (this.isFirebaseLive && this.firebaseAuth && this._signInAnonymously) {
-      try {
-        const cred = await this._signInAnonymously(this.firebaseAuth);
-        this._saveSession({ uid: cred.user.uid, mode: 'guest' });
-        return;
-      } catch (_) {}
-    }
-    this._saveSession({ uid: 'guest-' + Math.floor(1000 + Math.random() * 9000), mode: 'guest' });
-  }
-
-  _ensureUserPartition(uid, authType, displayName) {
-    const next = structuredClone(this.state);
-    let user = next.users.find((u) => u.uid === uid);
-    if (!user) {
-      user = {
-        uid,
-        authType,
-        name: { zh: displayName, en: displayName, ms: displayName },
-        phone: '',
-        phoneVerified: false,
-        defaultSpotId: 'spot-hostel-a',
-        trustScore: 95,
-        blocked: false
-      };
-      next.users.push(user);
-      this._saveLocalState(next);
+  // Write a single document to `unibite_hub/<docId>` in Cloud Firestore (and update local cache optimistically)
+  async _writeDoc(docId, payload) {
+    if (this._fb && this._fb.setDoc) {
+      const ref = this._fb.doc(this._fb.db, COLLECTION_NAME, docId);
+      await this._fb.setDoc(ref, payload);
     }
   }
 
-  bindPhoneAndProfile({ nameStr, phoneStr, defaultSpotId, promoteToGoogle = true }) {
-    const next = structuredClone(this.state);
-    const targetMode = promoteToGoogle ? 'google' : this.session.mode;
-    const uid =
-      this.session.uid && !this.session.uid.startsWith('guest-')
-        ? this.session.uid
-        : 'google-uid-' + phoneStr.replace(/\D/g, '').slice(-6);
+  async _deleteDoc(docId) {
+    if (this._fb && this._fb.deleteDoc) {
+      const ref = this._fb.doc(this._fb.db, COLLECTION_NAME, docId);
+      await this._fb.deleteDoc(ref);
+    }
+  }
 
-    let user = next.users.find((u) => u.uid === uid || (u.phone && u.phone === phoneStr));
-    if (user && user.blocked) {
+  // =========================================================================
+  // 1. STUDENT ACCOUNT FILE: `unibite_hub/student_<uid>` (1 Account = 1 File)
+  // =========================================================================
+  getStudentProfile(uid) {
+    if (!uid) return null;
+    return this.state.users.find((u) => u.uid === uid) || null;
+  }
+
+  async saveStudentProfile({ name, phone, defaultSpotId }) {
+    if (!this.authUser) return { ok: false, reason: 'not-logged-in' };
+    const existing = this.getStudentProfile(this.authUser.uid);
+    if (existing && existing.blocked) {
       return { ok: false, reason: 'blocked' };
     }
 
-    if (!user) {
-      user = {
-        uid,
-        authType: targetMode,
-        name: { zh: nameStr, en: nameStr, ms: nameStr },
-        phone: phoneStr,
-        phoneVerified: true,
-        defaultSpotId: defaultSpotId || 'spot-hostel-a',
-        trustScore: 100,
-        blocked: false
-      };
-      next.users.push(user);
-    } else {
-      user.authType = targetMode;
-      user.name = { zh: nameStr, en: nameStr, ms: nameStr };
-      user.phone = phoneStr;
-      user.phoneVerified = true;
-      user.defaultSpotId = defaultSpotId || user.defaultSpotId;
-    }
+    const studentDoc = {
+      docType: 'student',
+      uid: this.authUser.uid,
+      email: this.authUser.email || '',
+      name: String(name || this.authUser.displayName || '').trim(),
+      phone: String(phone || '').trim(),
+      phoneVerified: true,
+      defaultSpotId: defaultSpotId || 'unimap-kktar',
+      blocked: existing ? Boolean(existing.blocked) : false,
+      orderHistoryIds: existing && Array.isArray(existing.orderHistoryIds) ? existing.orderHistoryIds : [],
+      updatedAt: Date.now()
+    };
 
-    this._saveLocalState(next);
-    this._saveSession({ uid: user.uid, mode: targetMode });
-    return { ok: true, user };
+    const idx = this.state.users.findIndex((u) => u.uid === studentDoc.uid);
+    if (idx >= 0) this.state.users[idx] = studentDoc;
+    else this.state.users.push(studentDoc);
+    this._saveCachedState();
+    this._notify();
+
+    await this._writeDoc(`student_${studentDoc.uid}`, studentDoc);
+    return { ok: true, student: studentDoc };
   }
 
-  mutate(mutatorFn) {
-    const next = structuredClone(this.state);
-    const result = mutatorFn(next);
-    if (result !== false) {
-      this._saveLocalState(next);
-    }
-    return result;
+  // =========================================================================
+  // 2. MERCHANT ACCOUNT FILE: `unibite_hub/merchant_<uid>` (1 Google Account = 1 Store!)
+  // =========================================================================
+  getMerchantStoreByOwner(uid) {
+    if (!uid) return null;
+    return this.state.vendors.find((v) => v.ownerUid === uid || v.id === uid) || null;
   }
 
-  resetDemoData() {
-    const seed = createInitialState();
-    this._saveLocalState(seed);
-    this._saveSession({ uid: 'google-uid-student-demo', mode: 'google' });
+  getMerchantStoreById(vendorId) {
+    return this.state.vendors.find((v) => v.id === vendorId) || null;
+  }
+
+  async upsertMerchantStore(storeData) {
+    if (!this.authUser && !storeData.ownerUid) {
+      return { ok: false, reason: 'not-logged-in' };
+    }
+    const uid = storeData.ownerUid || this.authUser.uid;
+    const existing = this.getMerchantStoreByOwner(uid);
+
+    const merged = {
+      docType: 'merchant',
+      id: uid, // Strictly 1 Google Account UID = 1 Store ID!
+      ownerUid: uid,
+      ownerEmail: (existing && existing.ownerEmail) || (this.authUser && this.authUser.email) || '',
+      emoji: storeData.emoji || (existing && existing.emoji) || '🍱',
+      name: storeData.name || (existing && existing.name) || { ms: '', zh: '', en: '' },
+      categoryTag: storeData.categoryTag || (existing && existing.categoryTag) || { ms: '', zh: '', en: '' },
+      halal: storeData.halal !== undefined ? Boolean(storeData.halal) : (existing ? Boolean(existing.halal) : true),
+      mode: storeData.mode || (existing && existing.mode) || 'cod_regular',
+      cutoffTime: storeData.cutoffTime !== undefined ? storeData.cutoffTime : ((existing && existing.cutoffTime) || '18:00'),
+      isOpenManual: storeData.isOpenManual !== undefined ? Boolean(storeData.isOpenManual) : (existing ? Boolean(existing.isOpenManual) : true),
+      openTime: storeData.openTime !== undefined ? storeData.openTime : ((existing && existing.openTime) || '09:00'),
+      closeTime: storeData.closeTime !== undefined ? storeData.closeTime : ((existing && existing.closeTime) || '22:00'),
+      todayNotice: storeData.todayNotice !== undefined ? storeData.todayNotice : ((existing && existing.todayNotice) || ''),
+      deliveryFee: storeData.deliveryFee !== undefined ? Number(storeData.deliveryFee || 0) : Number((existing && existing.deliveryFee) || 0),
+      qrCodeDataUrl: storeData.qrCodeDataUrl !== undefined ? storeData.qrCodeDataUrl : ((existing && existing.qrCodeDataUrl) || ''),
+      riderToken: storeData.riderToken || (existing && existing.riderToken) || generateRiderToken(),
+      kitchenLat: storeData.kitchenLat !== undefined ? Number(storeData.kitchenLat) : Number((existing && existing.kitchenLat) || 6.4535),
+      kitchenLng: storeData.kitchenLng !== undefined ? Number(storeData.kitchenLng) : Number((existing && existing.kitchenLng) || 100.3518),
+      dishVault: storeData.dishVault !== undefined ? storeData.dishVault : ((existing && existing.dishVault) || []),
+      createdAt: (existing && existing.createdAt) || Date.now(),
+      updatedAt: Date.now()
+    };
+
+    const idx = this.state.vendors.findIndex((v) => v.id === uid);
+    if (idx >= 0) this.state.vendors[idx] = merged;
+    else this.state.vendors.push(merged);
+    this._saveCachedState();
+    this._notify();
+
+    await this._writeDoc(`merchant_${uid}`, merged);
+    return { ok: true, vendor: merged };
+  }
+
+  async rotateRiderToken(vendorId) {
+    const vendor = this.getMerchantStoreById(vendorId);
+    if (!vendor) return null;
+    const newToken = generateRiderToken();
+    await this.upsertMerchantStore({ ...vendor, ownerUid: vendor.ownerUid, riderToken: newToken });
+    return newToken;
+  }
+
+  async deleteMerchantStore(vendorId) {
+    this.state.vendors = this.state.vendors.filter((v) => v.id !== vendorId);
+    this._saveCachedState();
+    this._notify();
+    await this._deleteDoc(`merchant_${vendorId}`);
+  }
+
+  // =========================================================================
+  // 3. REAL-TIME ORDER DOCUMENTS: `unibite_hub/order_<orderId>`
+  // =========================================================================
+  async createOrder(orderPayload) {
+    const orderDoc = {
+      ...orderPayload,
+      docType: 'order',
+      createdTimestamp: Date.now()
+    };
+
+    this.state.orders.unshift(orderDoc);
+
+    // Also record orderId inside the student's consolidated document & increment merchant dish soldCount
+    const student = this.getStudentProfile(orderDoc.studentUid);
+    if (student) {
+      const nextIds = [orderDoc.id, ...(student.orderHistoryIds || [])];
+      student.orderHistoryIds = [...new Set(nextIds)];
+      this._writeDoc(`student_${student.uid}`, student).catch(() => {});
+    }
+
+    const vendor = this.getMerchantStoreById(orderDoc.vendorId);
+    if (vendor) {
+      for (const item of orderDoc.items) {
+        const dish = vendor.dishVault.find((d) => d.id === item.dishId);
+        if (dish) dish.soldCount = (dish.soldCount || 0) + item.qty;
+      }
+      this._writeDoc(`merchant_${vendor.id}`, vendor).catch(() => {});
+    }
+
+    this._saveCachedState();
+    this._notify();
+    await this._writeDoc(`order_${orderDoc.id}`, orderDoc);
+    return orderDoc;
+  }
+
+  async updateOrder(orderId, updaterFn) {
+    const idx = this.state.orders.findIndex((o) => o.id === orderId);
+    if (idx < 0) return null;
+    const copy = structuredClone(this.state.orders[idx]);
+    updaterFn(copy);
+    copy.updatedAt = Date.now();
+    this.state.orders[idx] = copy;
+    this._saveCachedState();
+    this._notify();
+    await this._writeDoc(`order_${orderId}`, copy);
+    return copy;
+  }
+
+  async updateBatchOrders(orderIds, updaterFn) {
+    const promises = [];
+    for (const id of orderIds) {
+      promises.push(this.updateOrder(id, updaterFn));
+    }
+    await Promise.all(promises);
+  }
+
+  // =========================================================================
+  // 4. PLATFORM CONFIG & FOUNDER ADMIN ACTIONS (`unibite_hub/config_unimap`)
+  // =========================================================================
+  async toggleStudentBlock(uid) {
+    const student = this.getStudentProfile(uid);
+    if (!student) return;
+    student.blocked = !student.blocked;
+    student.updatedAt = Date.now();
+    this._saveCachedState();
+    this._notify();
+    await this._writeDoc(`student_${uid}`, student);
+  }
+
+  async savePlatformConfig({ founderAdminPin, customSpots }) {
+    if (founderAdminPin) this.state.founderAdminPin = founderAdminPin;
+    if (customSpots) this.state.customSpots = customSpots;
+    this._saveCachedState();
+    this._notify();
+    await this._writeDoc('config_unimap', {
+      docType: 'config',
+      founderAdminPin: this.state.founderAdminPin,
+      customSpots: this.state.customSpots,
+      updatedAt: Date.now()
+    });
+  }
+
+  // Delete legacy demo document `campus_live_state` if it ever existed in Firestore
+  async purgeLegacyDemoDoc() {
+    await this._deleteDoc('campus_live_state');
   }
 }
 

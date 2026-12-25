@@ -1,18 +1,10 @@
-// ============================================================================
-// 谷歌云 (Google Cloud / Firebase) 连接配置文件
-// ============================================================================
-// 默认值为 null（未接入前使用浏览器本地跨标签页存储以便本地测试）。
-// 当你在 https://console.firebase.google.com/ 创建好自己的免费项目后，
-// 将项目设置 (Project Settings) -> Web 应用 (</>) 里的 firebaseConfig 粘贴到下方即可：
-//
-// 示例：
-// export const FIREBASE_CONFIG = {
-//   apiKey: "AIzaSy...",
-//   authDomain: "your-project.firebaseapp.com",
-//   projectId: "your-project",
-//   storageBucket: "your-project.firebasestorage.app",
-//   messagingSenderId: "1234567890",
-//   appId: "1:1234567890:web:abcdef123456"
-// };
-
-export const FIREBASE_CONFIG = null;
+// 谷歌云 Firebase 正式项目配置 (Project ID: order-1314)
+export const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCKMXP8geI630Cb0uxPQXbuwMH10ajQ4E8",
+  authDomain: "order-1314.firebaseapp.com",
+  projectId: "order-1314",
+  storageBucket: "order-1314.firebasestorage.app",
+  messagingSenderId: "246310695504",
+  appId: "1:246310695504:web:67e3834f5f7167cb851755",
+  measurementId: "G-8L0YDBMCKF"
+};
