@@ -5,7 +5,7 @@
 //   - unibite_hub/order_<orderId>      : 1 real-time document per Order (linked to studentUid & vendorId)
 //   - unibite_hub/config_unimap        : UniMAP Pauh Putra campus drop-off points & founder admin settings
 
-import { createEmptyPlatformState, DEFAULT_UNIMAP_SPOTS } from './seed-data.js';
+import { createEmptyPlatformState, DEFAULT_UNIMAP_SPOTS, UNIMAP_SPOTS_VERSION, getMalaysiaDateString } from './seed-data.js';
 import { FIREBASE_CONFIG } from './firebase-config.js';
 
 const LOCAL_CACHE_KEY = 'unibite_unimap_clean_v3';
@@ -117,8 +117,10 @@ class CloudStore {
           const vendors = [];
           const users = [];
           const orders = [];
+          const dailySettlements = [];
           let founderAdminPin = this.state.founderAdminPin || '9999';
-          let customSpots = this.state.customSpots || DEFAULT_UNIMAP_SPOTS;
+          let spotsVersion = UNIMAP_SPOTS_VERSION;
+          let customSpots = DEFAULT_UNIMAP_SPOTS;
 
           snapshot.forEach((docSnap) => {
             const id = docSnap.id;
@@ -131,25 +133,28 @@ class CloudStore {
               users.push(data);
             } else if (id.startsWith('order_') || data.docType === 'order') {
               orders.push(data);
+            } else if (id.startsWith('settlement_') || data.docType === 'settlement') {
+              dailySettlements.push(data);
             } else if (id === 'config_unimap' || data.docType === 'config') {
               if (data.founderAdminPin) founderAdminPin = data.founderAdminPin;
-              if (Array.isArray(data.customSpots) && data.customSpots.length > 0) {
+              if (data.spotsVersion === UNIMAP_SPOTS_VERSION && Array.isArray(data.customSpots) && data.customSpots.length > 0) {
                 customSpots = data.customSpots;
               }
             }
-            // Note: old legacy `campus_live_state` document is intentionally ignored so zero fake data appears!
           });
 
-          // Sort orders newest first
           orders.sort((a, b) => (b.createdTimestamp || 0) - (a.createdTimestamp || 0));
           vendors.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+          dailySettlements.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
           this.state = {
             founderAdminPin,
+            spotsVersion,
             customSpots,
             vendors,
             users,
-            orders
+            orders,
+            dailySettlements
           };
           this.isFirebaseLive = true;
           this._saveCachedState();
@@ -278,7 +283,7 @@ class CloudStore {
       name: String(name || this.authUser.displayName || '').trim(),
       phone: String(phone || '').trim(),
       phoneVerified: true,
-      defaultSpotId: defaultSpotId || 'unimap-kktar',
+      defaultSpotId: defaultSpotId || 'unimap-pfi2',
       blocked: existing ? Boolean(existing.blocked) : false,
       orderHistoryIds: existing && Array.isArray(existing.orderHistoryIds) ? existing.orderHistoryIds : [],
       updatedAt: Date.now()
@@ -367,10 +372,13 @@ class CloudStore {
   // 3. REAL-TIME ORDER DOCUMENTS: `unibite_hub/order_<orderId>`
   // =========================================================================
   async createOrder(orderPayload) {
+    const nowTs = Date.now();
     const orderDoc = {
       ...orderPayload,
       docType: 'order',
-      createdTimestamp: Date.now()
+      orderDate: orderPayload.orderDate || getMalaysiaDateString(nowTs),
+      isSettled: false,
+      createdTimestamp: nowTs
     };
 
     this.state.orders.unshift(orderDoc);
@@ -434,15 +442,47 @@ class CloudStore {
 
   async savePlatformConfig({ founderAdminPin, customSpots }) {
     if (founderAdminPin) this.state.founderAdminPin = founderAdminPin;
-    if (customSpots) this.state.customSpots = customSpots;
+    if (customSpots) {
+      this.state.customSpots = customSpots;
+      this.state.spotsVersion = UNIMAP_SPOTS_VERSION;
+    }
     this._saveCachedState();
     this._notify();
     await this._writeDoc('config_unimap', {
       docType: 'config',
       founderAdminPin: this.state.founderAdminPin,
+      spotsVersion: UNIMAP_SPOTS_VERSION,
       customSpots: this.state.customSpots,
       updatedAt: Date.now()
     });
+  }
+
+  // Daily Settlement & Archive: folds settled orders out of merchant daily working queue & records daily summary doc
+  async settleAndArchiveOrdersByDate(targetDateStr, summaryPayload) {
+    const targetOrders = this.state.orders.filter(
+      (o) => (o.orderDate || getMalaysiaDateString(o.createdTimestamp || Date.now())) === targetDateStr && !o.isSettled
+    );
+    const ids = targetOrders.map((o) => o.id);
+    await this.updateBatchOrders(ids, (ord) => {
+      ord.isSettled = true;
+      ord.settledAt = Date.now();
+    });
+
+    const settlementDoc = {
+      docType: 'settlement',
+      date: targetDateStr,
+      ...summaryPayload,
+      settledOrderCount: ids.length,
+      settledAt: Date.now()
+    };
+    const existingIdx = (this.state.dailySettlements || []).findIndex((s) => s.date === targetDateStr);
+    if (!this.state.dailySettlements) this.state.dailySettlements = [];
+    if (existingIdx >= 0) this.state.dailySettlements[existingIdx] = settlementDoc;
+    else this.state.dailySettlements.unshift(settlementDoc);
+    this._saveCachedState();
+    this._notify();
+    await this._writeDoc(`settlement_${targetDateStr}`, settlementDoc);
+    return ids.length;
   }
 
   // Delete legacy demo document `campus_live_state` if it ever existed in Firestore

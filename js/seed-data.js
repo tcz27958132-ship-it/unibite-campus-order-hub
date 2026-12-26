@@ -1,76 +1,63 @@
-// Exclusively for Universiti Malaysia Perlis (UniMAP) Kampus Alam Pauh Putra, 02600 Arau, Perlis
-// ZERO fake vendors, ZERO fake users, ZERO fake orders — 100% clean production database!
+// Exclusively for Universiti Malaysia Perlis (UniMAP) Main Campus (Pauh Putra, Perlis)
+// Exact 4 Verified Campus Locations Requested by Founder
+
+export const UNIMAP_SPOTS_VERSION = 3;
 
 export const UNIMAP_PAUH_CENTER = {
-  lat: 6.4595,
-  lng: 100.3548
+  lat: 6.4597,
+  lng: 100.3510
 };
 
 export const DEFAULT_UNIMAP_SPOTS = [
   {
-    id: 'unimap-kktar',
-    lat: 6.4632,
-    lng: 100.3508,
+    id: 'unimap-pfi2',
+    lat: 6.4598,
+    lng: 100.3597,
     name: {
-      ms: 'Kolej Kediaman Tun Abdul Razak (Pauh Putra)',
-      zh: '敦阿都拉萨学生宿舍区 (KKTAR)',
-      en: 'Tun Abdul Razak Residential College (KKTAR)'
+      ms: 'Kolej Kediaman Tuanku Tengku Fauziah (PFI2)',
+      zh: 'Kolej Kediaman Tuanku Tengku Fauziah (PFI2)',
+      en: 'Kolej Kediaman Tuanku Tengku Fauziah (PFI2)'
     }
   },
   {
-    id: 'unimap-kk-blok-b',
-    lat: 6.4618,
-    lng: 100.3522,
+    id: 'unimap-bumita-ab',
+    lat: 6.459768,
+    lng: 100.344427,
     name: {
-      ms: 'Blok Asrama Pelajar Pauh Putra (Kafe / Lobi)',
-      zh: 'Pauh Putra 学生宿舍大厅取餐点',
-      en: 'Pauh Putra Student Hostel Lobby Pickup'
+      ms: 'Kolej Kediaman Pauh Putra (Bumita) Blok A & B',
+      zh: 'Kolej Kediaman Pauh Putra (Bumita) Blok A & B',
+      en: 'Kolej Kediaman Pauh Putra (Bumita) Blok A & B'
+    }
+  },
+  {
+    id: 'unimap-bumita-c',
+    lat: 6.458136,
+    lng: 100.344088,
+    name: {
+      ms: 'Kolej Kediaman Pauh Putra (BUMITA) Blok C',
+      zh: 'Kolej Kediaman Pauh Putra (BUMITA) Blok C',
+      en: 'Kolej Kediaman Pauh Putra (BUMITA) Blok C'
     }
   },
   {
     id: 'unimap-library',
-    lat: 6.4601,
-    lng: 100.3545,
+    lat: 6.4610,
+    lng: 100.3500,
     name: {
-      ms: 'Perpustakaan Tuanku Syed Faizuddin Putra (PTSFP)',
-      zh: 'UniMAP 主图书馆正门 (PTSFP)',
-      en: 'Tuanku Syed Faizuddin Putra Main Library'
-    }
-  },
-  {
-    id: 'unimap-dewan-ilmu',
-    lat: 6.4586,
-    lng: 100.3551,
-    name: {
-      ms: 'Dewan Ilmu & Kompleks Dewan Kuliah (DKG)',
-      zh: 'Dewan Ilmu 礼堂与大讲堂综合楼',
-      en: 'Dewan Ilmu & Lecture Hall Complex'
-    }
-  },
-  {
-    id: 'unimap-fkt',
-    lat: 6.4573,
-    lng: 100.3564,
-    name: {
-      ms: 'Fakulti Kejuruteraan & Teknologi (Pauh Putra)',
-      zh: '工程与科技学院大楼门口',
-      en: 'Faculty of Engineering & Technology'
-    }
-  },
-  {
-    id: 'unimap-guard',
-    lat: 6.4548,
-    lng: 100.3529,
-    name: {
-      ms: 'Pondok Pengawal Utama UniMAP Pauh Putra',
-      zh: 'UniMAP Pauh Putra 校区正门保安亭',
-      en: 'UniMAP Pauh Putra Main Gate Guardhouse'
+      ms: 'Library UniMAP Main Campus',
+      zh: 'Library UniMAP Main Campus',
+      en: 'Library UniMAP Main Campus'
     }
   }
 ];
 
 export function getCampusSpots(state) {
-  if (state && Array.isArray(state.customSpots) && state.customSpots.length > 0) {
+  if (
+    state &&
+    state.spotsVersion === UNIMAP_SPOTS_VERSION &&
+    Array.isArray(state.customSpots) &&
+    state.customSpots.length > 0
+  ) {
     return state.customSpots;
   }
   return DEFAULT_UNIMAP_SPOTS;
@@ -80,12 +67,28 @@ export function getCampusCenter() {
   return UNIMAP_PAUH_CENTER;
 }
 
+export function getMalaysiaDateString(ts = Date.now()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kuala_Lumpur',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(ts));
+  } catch (_) {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+}
+
 export function createEmptyPlatformState() {
   return {
     founderAdminPin: '9999',
+    spotsVersion: UNIMAP_SPOTS_VERSION,
     customSpots: DEFAULT_UNIMAP_SPOTS,
-    vendors: [], // 100% real merchant accounts only (1 Google Account = 1 Document merchant_<uid>)
-    users: [],   // 100% real student accounts only (1 Google Account = 1 Document student_<uid>)
-    orders: []   // 100% real live orders (1 Order = 1 Document order_<id>)
+    vendors: [],
+    users: [],
+    orders: [],
+    dailySettlements: []
   };
 }

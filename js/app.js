@@ -25,7 +25,7 @@ const uiState = {
   selectedVendorId: urlVendorParam || null,
   cartVendorId: null,
   cart: [],
-  checkoutSpotId: 'unimap-kktar',
+  checkoutSpotId: 'unimap-pfi2',
   checkoutNote: '',
   showAuthModal: false,
   showQrPayModal: false,
@@ -64,11 +64,11 @@ function renderAuthModal(lang, state, authUser, studentProfile) {
   const spotVal = (studentProfile && studentProfile.defaultSpotId) || spots[0].id;
 
   return `
-    <div class="modal-backdrop" data-action="backdrop-close">
-      <div class="modal-card" onclick="event.stopPropagation()">
+    <div class="modal-backdrop">
+      <div class="modal-card">
         <div class="modal-head">
           <h3>🔐 ${esc(translate(lang, 'authModalTitle'))}</h3>
-          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+          <button type="button" class="modal-close-btn" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
         </div>
         <p class="section-sub" style="margin-bottom:0.9rem;">${esc(translate(lang, 'authModalDesc'))}</p>
 
@@ -138,11 +138,11 @@ function renderQrCheckoutModal(lang, state) {
   const total = subtotal + (rawFee > 0 ? rawFee : 0);
 
   return `
-    <div class="modal-backdrop" data-action="backdrop-close">
-      <div class="modal-card" onclick="event.stopPropagation()">
+    <div class="modal-backdrop">
+      <div class="modal-card">
         <div class="modal-head">
           <h3>📲 ${esc(translate(lang, 'qrPayModalTitle'))}</h3>
-          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+          <button type="button" class="modal-close-btn" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
         </div>
         <p class="section-sub" style="margin-bottom:0.8rem;">${esc(translate(lang, 'qrPayModalDesc'))}</p>
 
@@ -168,8 +168,14 @@ function renderQrCheckoutModal(lang, state) {
         </div>
 
         <div class="form-group">
-          <label for="qr-receipt-file">📸 ${esc(translate(lang, 'qrUploadReceiptLabel'))}</label>
-          <input id="qr-receipt-file" type="file" accept="image/*" class="form-control" data-action="upload-receipt-proof" />
+          <label>📸 ${esc(translate(lang, 'qrUploadReceiptLabel'))}</label>
+          <div class="custom-file-picker">
+            <input id="qr-receipt-file" type="file" accept="image/*" class="hidden-file-input" data-action="upload-receipt-proof" />
+            <label for="qr-receipt-file" class="file-pick-btn">📤 ${esc(translate(lang, 'fileChooseReceiptBtn'))}</label>
+            <span class="file-pick-status ${uiState.receiptImageDataUrl ? 'has-file' : ''}">
+              ${uiState.receiptImageDataUrl ? '✓ ' + esc(translate(lang, 'fileStatusSelected')) : esc(translate(lang, 'fileStatusNone'))}
+            </span>
+          </div>
           ${uiState.receiptImageDataUrl ? `
             <img src="${esc(uiState.receiptImageDataUrl)}" alt="Receipt Preview" class="receipt-thumb" />
           ` : ''}
@@ -268,7 +274,22 @@ export function renderStudentApp() {
   }
 }
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && (uiState.showAuthModal || uiState.showQrPayModal)) {
+    uiState.showAuthModal = false;
+    uiState.showQrPayModal = false;
+    renderStudentApp();
+  }
+});
+
 document.addEventListener('click', async (e) => {
+  if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
+    uiState.showAuthModal = false;
+    uiState.showQrPayModal = false;
+    renderStudentApp();
+    return;
+  }
+
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
 
@@ -355,7 +376,7 @@ document.addEventListener('click', async (e) => {
   if (action === 'save-student-profile') {
     const nameStr = (document.getElementById('stu-name-input')?.value || '').trim();
     const phoneStr = (document.getElementById('stu-phone-input')?.value || '').trim();
-    const spotVal = document.getElementById('stu-spot-select')?.value || 'unimap-kktar';
+    const spotVal = document.getElementById('stu-spot-select')?.value || 'unimap-pfi2';
 
     if (!nameStr || phoneStr.replace(/\D/g, '').length < 8) {
       showToast(translate(lang, 'authInvalidPhoneToast'));

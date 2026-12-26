@@ -1,7 +1,8 @@
 // Merchant Portal Controller (merchant.html)
 // - Default Language: Bahasa Melayu ('ms'), switchable to 'zh' & 'en'
 // - 1 Google Account = 1 Store Document (`unibite_hub/merchant_<uid>`)
-// - Includes Payment QR Upload, Dedicated Rider Dispatch Link, and Free Tesseract.js Camera/Image OCR Menu Scanner!
+// - Strictly Mandatory Payment QR Upload at Store Creation (and Custom Localized File Pickers!)
+// - Fixed Modal Event Bubbling (NO stopPropagation on modal-card, Escape & X Close work 100%)
 
 import { translate, localizeField, formatMoney, buildTrilingualText, SUPPORTED_LANGS, DEFAULT_USER_LANG } from './i18n.js';
 import { cloudStore } from './cloud-store.js';
@@ -14,6 +15,7 @@ const uiState = {
   lang: SUPPORTED_LANGS.includes(localStorage.getItem(LANG_KEY))
     ? localStorage.getItem(LANG_KEY)
     : DEFAULT_USER_LANG,
+  merchantTab: 'orders', // 'orders' | 'menu' | 'settings'
   dishSearchInput: '',
   showDishAutocomplete: false,
   newDishPrice: '8.50',
@@ -65,6 +67,13 @@ function buildStudentDirectUrl(vendorId) {
   return `${root}?vendor=${encodeURIComponent(vendorId)}`;
 }
 
+function closeAllModals() {
+  uiState.showWaModal = false;
+  uiState.showScanModal = false;
+  uiState.previewModalImage = null;
+  renderMerchantApp();
+}
+
 function renderGoogleLoginGate(lang) {
   return `
     <div class="login-gate-wrap">
@@ -74,7 +83,7 @@ function renderGoogleLoginGate(lang) {
       </div>
       <p class="section-sub" style="margin-bottom:1.2rem;">${esc(translate(lang, 'merchantAuthGateDesc'))}</p>
 
-      <button class="btn-primary btn-block" data-action="merchant-google-login">
+      <button type="button" class="btn-primary btn-block" data-action="merchant-google-login">
         🌐 ${esc(translate(lang, 'authGoogleActionBtn'))}
       </button>
 
@@ -89,7 +98,7 @@ function renderGoogleLoginGate(lang) {
           <div style="font-size:0.78rem; color:#64748b; margin-bottom:0.45rem;">${esc(translate(lang, 'devLocalLoginTitle'))}</div>
           <div style="display:flex; gap:0.45rem;">
             <input id="dev-merchant-email" type="email" class="form-control" placeholder="${esc(translate(lang, 'devLocalEmailPlaceholder'))}" />
-            <button class="btn-secondary btn-sm" style="white-space:nowrap;" data-action="dev-local-login">${esc(translate(lang, 'devLocalLoginBtn'))}</button>
+            <button type="button" class="btn-secondary btn-sm" style="white-space:nowrap;" data-action="dev-local-login">${esc(translate(lang, 'devLocalLoginBtn'))}</button>
           </div>
         </div>
       ` : ''}
@@ -97,23 +106,19 @@ function renderGoogleLoginGate(lang) {
   `;
 }
 
+// Clean First-Time Store Registration: NO weird "Kategori Makanan", and Strictly Mandatory QR Code Upload!
 function renderFirstTimeStoreSetup(lang, authUser) {
   return `
-    <div class="login-gate-wrap" style="max-width:560px;">
+    <div class="login-gate-wrap" style="max-width:540px;">
       <h2 style="font-size:1.22rem; font-weight:800; margin-bottom:0.45rem;">🏪 ${esc(translate(lang, 'merchantSetupTitle'))}</h2>
-      <p class="section-sub" style="margin-bottom:1rem;">${esc(translate(lang, 'merchantSetupDesc', { email: authUser.email }))}</p>
+      <p class="section-sub" style="margin-bottom:1.1rem;">${esc(translate(lang, 'merchantSetupDesc', { email: authUser.email }))}</p>
 
       <div class="form-group">
-        <label for="setup-store-name">${esc(translate(lang, 'merchantStoreNameLabel'))}</label>
+        <label for="setup-store-name">${esc(translate(lang, 'merchantStoreNameLabel'))} *</label>
         <input id="setup-store-name" type="text" class="form-control" placeholder="${esc(translate(lang, 'merchantStoreNamePlaceholder'))}" />
       </div>
 
-      <div class="form-group">
-        <label for="setup-store-cat">${esc(translate(lang, 'merchantCategoryLabel'))}</label>
-        <input id="setup-store-cat" type="text" class="form-control" placeholder="${esc(translate(lang, 'merchantCategoryPlaceholder'))}" />
-      </div>
-
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:0.65rem;">
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:0.75rem;">
         <div class="form-group">
           <label for="setup-open-time">${esc(translate(lang, 'merchantOpenTimeLabel'))}</label>
           <input id="setup-open-time" type="time" class="form-control" value="10:00" />
@@ -133,8 +138,17 @@ function renderFirstTimeStoreSetup(lang, authUser) {
       </div>
 
       <div class="form-group">
-        <label for="setup-qr-file">${esc(translate(lang, 'merchantQrUploadLabel'))}</label>
-        <input id="setup-qr-file" type="file" accept="image/*" class="form-control" data-action="upload-setup-qr" />
+        <label>${esc(translate(lang, 'merchantQrUploadLabel'))} *</label>
+        <div class="custom-file-picker">
+          <input id="setup-qr-file" type="file" accept="image/*" class="hidden-file-input" data-action="upload-setup-qr" />
+          <label for="setup-qr-file" class="file-pick-btn">📤 ${esc(translate(lang, 'fileChooseQrBtn'))}</label>
+          <span class="file-pick-status ${uiState.setupQrDataUrl ? 'has-file' : ''}">
+            ${uiState.setupQrDataUrl
+              ? '✓ ' + esc(translate(lang, 'fileStatusSelected'))
+              : esc(translate(lang, 'fileStatusNone'))
+            }
+          </span>
+        </div>
         ${uiState.setupQrDataUrl ? `
           <div class="qr-preview-box">
             <img src="${esc(uiState.setupQrDataUrl)}" alt="QR Preview" />
@@ -142,7 +156,7 @@ function renderFirstTimeStoreSetup(lang, authUser) {
         ` : ''}
       </div>
 
-      <button class="btn-primary btn-block" style="margin-top:1.1rem;" data-action="create-my-bound-store">
+      <button type="button" class="btn-primary btn-block" style="margin-top:1.25rem;" data-action="create-my-bound-store">
         ✅ ${esc(translate(lang, 'merchantCreateStoreBtn'))}
       </button>
     </div>
@@ -152,17 +166,21 @@ function renderFirstTimeStoreSetup(lang, authUser) {
 function renderScanMenuModal(lang) {
   if (!uiState.showScanModal) return '';
   return `
-    <div class="modal-backdrop" data-action="backdrop-close">
-      <div class="modal-card" style="max-width:640px;" onclick="event.stopPropagation()">
+    <div class="modal-backdrop">
+      <div class="modal-card" style="max-width:640px;">
         <div class="modal-head">
           <h3>📷 ${esc(translate(lang, 'scanModalTitle'))}</h3>
-          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+          <button type="button" class="modal-close-btn" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
         </div>
-        <p class="section-sub" style="margin-bottom:0.85rem;">${esc(translate(lang, 'scanModalDesc'))}</p>
+        <p class="section-sub" style="margin-bottom:0.9rem;">${esc(translate(lang, 'scanModalDesc'))}</p>
 
         <div class="form-group" style="margin-top:0;">
-          <label for="ocr-menu-file">${esc(translate(lang, 'scanUploadPhotoLabel'))}</label>
-          <input id="ocr-menu-file" type="file" accept="image/*" class="form-control" data-action="run-menu-ocr" />
+          <label>${esc(translate(lang, 'scanUploadPhotoLabel'))}</label>
+          <div class="custom-file-picker">
+            <input id="ocr-menu-file" type="file" accept="image/*" class="hidden-file-input" data-action="run-menu-ocr" />
+            <label for="ocr-menu-file" class="file-pick-btn">📷 ${esc(translate(lang, 'fileChooseMenuPhotoBtn'))}</label>
+            <span class="file-pick-status">${esc(translate(lang, 'fileStatusNone'))}</span>
+          </div>
         </div>
 
         ${uiState.ocrProgressPct !== null ? `
@@ -176,12 +194,13 @@ function renderScanMenuModal(lang) {
           <textarea
             id="scan-raw-textarea"
             class="form-control"
-            rows="6"
+            rows="5"
+            style="resize:none;"
             placeholder="${esc(translate(lang, 'scanRawTextPlaceholder'))}"
           >${esc(uiState.scanRawText)}</textarea>
         </div>
 
-        <button class="btn-secondary btn-block" style="margin-top:0.6rem;" data-action="parse-menu-lines">
+        <button type="button" class="btn-secondary btn-block" style="margin-top:0.65rem;" data-action="parse-menu-lines">
           ⚡ ${esc(translate(lang, 'scanParseBtn'))}
         </button>
 
@@ -195,11 +214,11 @@ function renderScanMenuModal(lang) {
                 <div style="display:grid; grid-template-columns: 1fr 110px 36px; gap:0.45rem; align-items:center;">
                   <input type="text" class="form-control" data-scan-name="${idx}" value="${esc(it.name)}" />
                   <input type="number" step="0.10" class="form-control" data-scan-price="${idx}" value="${esc(it.price)}" />
-                  <button class="btn-danger-outline btn-sm" data-action="remove-scanned-row" data-idx="${idx}">✕</button>
+                  <button type="button" class="btn-danger-outline btn-sm" data-action="remove-scanned-row" data-idx="${idx}">✕</button>
                 </div>
               `).join('')}
             </div>
-            <button class="btn-primary btn-block" data-action="confirm-import-scanned">
+            <button type="button" class="btn-primary btn-block" data-action="confirm-import-scanned">
               🚀 ${esc(translate(lang, 'scanImportAllBtn'))}
             </button>
           </div>
@@ -213,21 +232,32 @@ function renderWaModal(lang, vendor) {
   if (!uiState.showWaModal || !vendor) return '';
   const active = (vendor.dishVault || []).filter((d) => d.activeToday);
   const directUrl = buildStudentDirectUrl(vendor.id);
-  const dishLines = active
-    .map((d, i) => `${i + 1}. ${localizeField(lang, d.name)} — ${formatMoney(lang, d.price)}`)
-    .join('\n');
-  const text = `[${localizeField(lang, vendor.name)}]\n🕒 ${vendor.openTime || '09:00'} - ${vendor.closeTime || '22:00'}\n${vendor.todayNotice ? '📢 ' + vendor.todayNotice + '\n' : ''}\n${dishLines}\n\n👉 ${directUrl}`;
+  const dishBlock = active.length > 0
+    ? active.map((d, i) => `${i + 1}. ${localizeField(lang, d.name)} — ${formatMoney(lang, d.price)}`).join('\n')
+    : translate(lang, 'waNoActiveDishesNote');
+
+  const lines = [
+    `🍽️ *${localizeField(lang, vendor.name)}*`,
+    `🕒 ${vendor.openTime || '09:00'} - ${vendor.closeTime || '22:00'}`,
+    vendor.todayNotice ? `📢 ${vendor.todayNotice}` : '',
+    '',
+    dishBlock,
+    '',
+    `👉 ${directUrl}`
+  ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''));
+
+  const text = lines.join('\n');
 
   return `
-    <div class="modal-backdrop" data-action="backdrop-close">
-      <div class="modal-card" onclick="event.stopPropagation()">
+    <div class="modal-backdrop">
+      <div class="modal-card">
         <div class="modal-head">
           <h3>📢 ${esc(translate(lang, 'waModalTitle'))}</h3>
-          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+          <button type="button" class="modal-close-btn" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
         </div>
-        <p class="section-sub" style="margin-bottom:0.8rem;">${esc(translate(lang, 'waModalDesc'))}</p>
-        <textarea id="wa-share-textarea" class="form-control" rows="9" readonly>${esc(text)}</textarea>
-        <button class="btn-primary btn-block" style="margin-top:0.85rem;" data-action="copy-wa-post">
+        <p class="section-sub" style="margin-bottom:0.85rem;">${esc(translate(lang, 'waModalDesc'))}</p>
+        <textarea id="wa-share-textarea" class="form-control" rows="7" style="resize:none; background:#f8fafc; line-height:1.55;" readonly>${esc(text)}</textarea>
+        <button type="button" class="btn-primary btn-block" style="margin-top:0.95rem;" data-action="copy-wa-post">
           📋 ${esc(translate(lang, 'waCopyBtn'))}
         </button>
       </div>
@@ -238,11 +268,11 @@ function renderWaModal(lang, vendor) {
 function renderImagePreviewModal(lang) {
   if (!uiState.previewModalImage) return '';
   return `
-    <div class="modal-backdrop" data-action="backdrop-close">
-      <div class="modal-card" style="text-align:center;" onclick="event.stopPropagation()">
+    <div class="modal-backdrop">
+      <div class="modal-card" style="text-align:center;">
         <div class="modal-head">
           <h3>💳 ${esc(translate(lang, 'viewReceiptImgBtn'))}</h3>
-          <button class="btn-secondary btn-sm" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
+          <button type="button" class="modal-close-btn" data-action="close-modals">✕ ${esc(translate(lang, 'closeBtn'))}</button>
         </div>
         <img src="${esc(uiState.previewModalImage)}" alt="Receipt Full" style="max-width:100%; border-radius:10px;" />
       </div>
@@ -278,15 +308,15 @@ export function renderMerchantApp() {
 
         <div class="navbar-controls">
           ${authUser ? `
-            <button class="btn-secondary btn-sm" data-action="merchant-logout">
+            <button type="button" class="btn-secondary btn-sm" data-action="merchant-logout">
               ${esc(translate(lang, 'authLogoutBtn'))}
             </button>
           ` : ''}
 
           <div class="lang-switcher" role="group" aria-label="${esc(translate(lang, 'langGroupAria'))}">
-            <button class="lang-btn ${lang === 'ms' ? 'active' : ''}" data-action="set-lang" data-lang="ms">Bahasa Melayu</button>
-            <button class="lang-btn ${lang === 'zh' ? 'active' : ''}" data-action="set-lang" data-lang="zh">中文</button>
-            <button class="lang-btn ${lang === 'en' ? 'active' : ''}" data-action="set-lang" data-lang="en">English</button>
+            <button type="button" class="lang-btn ${lang === 'ms' ? 'active' : ''}" data-action="set-lang" data-lang="ms">Bahasa Melayu</button>
+            <button type="button" class="lang-btn ${lang === 'zh' ? 'active' : ''}" data-action="set-lang" data-lang="zh">中文</button>
+            <button type="button" class="lang-btn ${lang === 'en' ? 'active' : ''}" data-action="set-lang" data-lang="en">English</button>
           </div>
         </div>
       </div>
@@ -312,7 +342,6 @@ export function renderMerchantApp() {
   }
 }
 
-// Run Free In-Browser Tesseract.js OCR on Uploaded Menu Image
 async function runTesseractMenuOcr(file) {
   uiState.ocrProgressPct = 5;
   renderMerchantApp();
@@ -348,7 +377,19 @@ async function runTesseractMenuOcr(file) {
   }
 }
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && (uiState.showWaModal || uiState.showScanModal || uiState.previewModalImage)) {
+    closeAllModals();
+  }
+});
+
 document.addEventListener('click', async (e) => {
+  // Clicking outside modal card on backdrop closes modal cleanly
+  if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
+    closeAllModals();
+    return;
+  }
+
   const btn = e.target.closest('[data-action]');
   if (!btn) {
     if (uiState.showDishAutocomplete && !e.target.closest('.autocomplete-wrap')) {
@@ -369,6 +410,17 @@ document.addEventListener('click', async (e) => {
       localStorage.setItem(LANG_KEY, uiState.lang);
       renderMerchantApp();
     }
+    return;
+  }
+
+  if (action === 'set-merchant-tab') {
+    uiState.merchantTab = btn.dataset.tab;
+    renderMerchantApp();
+    return;
+  }
+
+  if (action === 'close-modals') {
+    closeAllModals();
     return;
   }
 
@@ -394,10 +446,10 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
+  // Strictly require BOTH Store Name AND Payment QR Code Image!
   if (action === 'create-my-bound-store') {
     if (!authUser) return;
     const nameStr = (document.getElementById('setup-store-name')?.value || '').trim();
-    const catStr = (document.getElementById('setup-store-cat')?.value || '').trim();
     const openTime = document.getElementById('setup-open-time')?.value || '10:00';
     const closeTime = document.getElementById('setup-close-time')?.value || '21:30';
     const halal = document.getElementById('setup-halal')?.value !== 'false';
@@ -406,28 +458,25 @@ document.addEventListener('click', async (e) => {
       showToast(translate(lang, 'merchantDishValidationWarn'));
       return;
     }
+    if (!uiState.setupQrDataUrl) {
+      showToast(translate(lang, 'merchantQrRequiredToCreateToast'));
+      return;
+    }
 
     await cloudStore.upsertMerchantStore({
       ownerUid: authUser.uid,
       name: buildTrilingualText(nameStr, lang),
-      categoryTag: buildTrilingualText(catStr || nameStr, lang),
+      categoryTag: { ms: 'UniMAP Pauh Putra', zh: 'UniMAP Pauh 校区商家', en: 'UniMAP Pauh Putra Vendor' },
       openTime,
       closeTime,
       halal,
       isOpenManual: true,
       deliveryFee: 0,
-      qrCodeDataUrl: uiState.setupQrDataUrl || ''
+      qrCodeDataUrl: uiState.setupQrDataUrl
     });
     uiState.setupQrDataUrl = '';
+    uiState.merchantTab = 'menu';
     showToast(translate(lang, 'merchantStoreCreatedToast'));
-    return;
-  }
-
-  if (action === 'close-modals' || action === 'backdrop-close') {
-    uiState.showWaModal = false;
-    uiState.showScanModal = false;
-    uiState.previewModalImage = null;
-    renderMerchantApp();
     return;
   }
 
@@ -453,13 +502,19 @@ document.addEventListener('click', async (e) => {
   }
 
   if (action === 'save-vendor-settings') {
+    const finalQr = uiState.pendingQrDataUrl || vendor.qrCodeDataUrl || '';
+    if (!finalQr) {
+      showToast(translate(lang, 'merchantQrRequiredToCreateToast'));
+      return;
+    }
+
     const isOpenManual = document.getElementById('m-open-toggle')?.value !== 'false';
-    const openTime = document.getElementById('m-open-time')?.value || '09:00';
-    const closeTime = document.getElementById('m-close-time')?.value || '22:00';
-    const todayNotice = (document.getElementById('m-delay-notice')?.value || '').trim();
-    const mode = document.getElementById('m-mode-select')?.value || 'cod_regular';
+    const openTime = document.getElementById('m-open-time')?.value || vendor.openTime || '09:00';
+    const closeTime = document.getElementById('m-close-time')?.value || vendor.closeTime || '22:00';
+    const todayNotice = (document.getElementById('m-delay-notice')?.value ?? vendor.todayNotice ?? '').trim();
+    const mode = document.getElementById('m-mode-select')?.value || vendor.mode || 'cod_regular';
     const cutoffTime = document.getElementById('m-cutoff-time')?.value || vendor.cutoffTime || '18:00';
-    const rawFee = Number(document.getElementById('m-delivery-fee')?.value || 0);
+    const rawFee = Number(document.getElementById('m-delivery-fee')?.value ?? vendor.deliveryFee ?? 0);
     const deliveryFee = !Number.isNaN(rawFee) && rawFee > 0 ? rawFee : 0;
 
     await cloudStore.upsertMerchantStore({
@@ -471,7 +526,7 @@ document.addEventListener('click', async (e) => {
       mode,
       cutoffTime,
       deliveryFee,
-      qrCodeDataUrl: uiState.pendingQrDataUrl || vendor.qrCodeDataUrl || ''
+      qrCodeDataUrl: finalQr
     });
     uiState.pendingQrDataUrl = null;
     showToast(translate(lang, 'merchantSettingsSavedToast'));

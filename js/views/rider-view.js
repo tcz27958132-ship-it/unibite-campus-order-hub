@@ -17,7 +17,7 @@ function esc(str) {
 
 export function renderRiderView({ lang, state, vendor, isWatchingGps }) {
   const spots = getCampusSpots(state);
-  const storeOrders = state.orders.filter((o) => o.vendorId === vendor.id);
+  const storeOrders = state.orders.filter((o) => o.vendorId === vendor.id && !o.isSettled);
 
   const readyOrders = storeOrders.filter((o) => o.status === 'ready_pickup');
   const cookingOrders = storeOrders.filter(

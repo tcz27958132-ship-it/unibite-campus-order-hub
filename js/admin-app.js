@@ -1,13 +1,15 @@
-// Pure Chinese Founder Master Admin Controller (admin.html — Exclusively for UniMAP Pauh Putra)
+// Pure Chinese Founder Master Admin Controller (admin.html — UniMAP Pauh Putra)
+// Handles Daily Settlement & Folding Archive, Date-Scoped Multi-Dimensional Analytics, CSV Export, and Store Governance
 
-import { getCampusSpots } from './seed-data.js';
+import { getCampusSpots, getMalaysiaDateString, UNIMAP_SPOTS_VERSION, DEFAULT_UNIMAP_SPOTS } from './seed-data.js';
 import { cloudStore } from './cloud-store.js';
-import { renderAdminView } from './views/admin-view.js';
+import { renderAdminView, computeAnalyticsForOrders } from './views/admin-view.js';
 
 const ADMIN_AUTH_KEY = 'unibite_founder_unimap_v3';
 
-const uiState = {
-  isAuthenticated: sessionStorage.getItem(ADMIN_AUTH_KEY) === 'true'
+const adminUi = {
+  isAuthenticated: sessionStorage.getItem(ADMIN_AUTH_KEY) === 'true',
+  dateScope: 'ALL' // 'ALL' or 'YYYY-MM-DD'
 };
 
 function showToast(message) {
@@ -17,7 +19,7 @@ function showToast(message) {
   el.className = 'toast';
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 3400);
+  setTimeout(() => el.remove(), 3600);
 }
 
 function renderAdminLoginGate() {
@@ -27,14 +29,14 @@ function renderAdminLoginGate() {
         <div class="brand-logo">🎧</div>
         <h2 style="font-size:1.2rem; font-weight:800;">UniMAP Pauh 校区 · 创始人总控登录</h2>
       </div>
-      <p class="section-sub" style="margin-bottom:1.1rem;">本后台为纯中文界面，仅供平台创始人管理入驻商家、学生账户与 UniMAP Pauh Putra 校区送达点。</p>
+      <p class="section-sub" style="margin-bottom:1.1rem;">本后台为纯中文界面，用于监控平台运行健康状态、执行每日订单结算归档及查看全维运营数据。</p>
 
       <div class="form-group">
         <label for="admin-master-pin">创始人管理主密码</label>
         <input id="admin-master-pin" type="password" class="form-control" placeholder="请输入管理员主密码" />
       </div>
 
-      <button class="btn-primary btn-block" style="margin-top:1.15rem;" data-action="admin-login-submit">
+      <button type="button" class="btn-primary btn-block" style="margin-top:1.15rem;" data-action="admin-login-submit">
         🔐 进入创始人总控后台
       </button>
     </div>
@@ -54,22 +56,67 @@ export function renderAdminApp() {
           <div class="brand-logo">🎧</div>
           <div>
             <div class="brand-title">校园食刻 · UniMAP Pauh 创始人总控台</div>
-            <div class="brand-sub">Google Cloud Firestore (order-1314) 实时连接状态：${cloudStore.isFirebaseLive ? '🟢 已连通云端' : '🟡 连接中'}</div>
+            <div class="brand-sub">平台运行监控 · 每日订单结算归档 · 全维数据报表</div>
           </div>
         </div>
 
         <div class="navbar-controls">
-          ${uiState.isAuthenticated ? `
-            <button class="btn-secondary btn-sm" data-action="admin-logout">退出后台</button>
+          ${adminUi.isAuthenticated ? `
+            <button type="button" class="btn-secondary btn-sm" data-action="admin-logout">退出后台</button>
           ` : ''}
         </div>
       </div>
     </header>
 
     <main class="main-container">
-      ${!uiState.isAuthenticated ? renderAdminLoginGate() : renderAdminView({ state })}
+      ${!adminUi.isAuthenticated
+        ? renderAdminLoginGate()
+        : renderAdminView({
+            state,
+            isCloudConnected: cloudStore.isFirebaseLive,
+            adminUi
+          })
+      }
     </main>
   `;
+}
+
+function exportOrdersToCsv(state) {
+  const spots = getCampusSpots(state);
+  const headers = ['日期', '下单时间', '订单号', '商家名称', '学生姓名', '学生电话', '送达地点', '订购餐品明细', '订单总额(RM)', '当前状态', '是否已日结归档'];
+  const rows = state.orders.map((o) => {
+    const dateStr = o.orderDate || getMalaysiaDateString(o.createdTimestamp || Date.now());
+    const vName = o.vendorName?.zh || o.vendorName?.ms || '';
+    const spotName = spots.find((s) => s.id === o.spotId)?.name?.ms || o.spotId || '';
+    const itemsText = (o.items || []).map((i) => `${i.name?.ms || i.name?.zh || ''}x${i.qty}`).join(' + ');
+    return [
+      dateStr,
+      o.createdAt || '',
+      o.id,
+      vName,
+      o.studentName || '',
+      o.studentPhone || '',
+      spotName,
+      itemsText,
+      Number(o.total || 0).toFixed(2),
+      o.status || '',
+      o.isSettled ? '已日结归档' : '未日结'
+    ];
+  });
+
+  const csvLines = [headers, ...rows]
+    .map((cols) => cols.map((c) => `"${String(c ?? '').replaceAll('"', '""')}"`).join(','))
+    .join('\r\n');
+
+  const blob = new Blob(['\uFEFF' + csvLines], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `UniBite_UniMAP_运营总报表_${getMalaysiaDateString()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 document.addEventListener('click', async (e) => {
@@ -85,22 +132,58 @@ document.addEventListener('click', async (e) => {
       showToast('管理员主密码错误，请重试。');
       return;
     }
-    uiState.isAuthenticated = true;
+    adminUi.isAuthenticated = true;
     sessionStorage.setItem(ADMIN_AUTH_KEY, 'true');
-    // Clean up any legacy single-blob demo doc in Firestore automatically
+    // Ensure Firestore config_unimap upgrades cleanly to the exact 4 verified UniMAP locations!
+    cloudStore.savePlatformConfig({
+      customSpots: DEFAULT_UNIMAP_SPOTS,
+      spotsVersion: UNIMAP_SPOTS_VERSION
+    }).catch(() => {});
     cloudStore.purgeLegacyDemoDoc().catch(() => {});
     renderAdminApp();
     return;
   }
 
   if (action === 'admin-logout') {
-    uiState.isAuthenticated = false;
+    adminUi.isAuthenticated = false;
     sessionStorage.removeItem(ADMIN_AUTH_KEY);
     renderAdminApp();
     return;
   }
 
-  if (!uiState.isAuthenticated) return;
+  if (!adminUi.isAuthenticated) return;
+
+  if (action === 'admin-set-date-scope') {
+    adminUi.dateScope = btn.dataset.scope || 'ALL';
+    renderAdminApp();
+    return;
+  }
+
+  if (action === 'admin-settle-today') {
+    const targetDate = btn.dataset.date || getMalaysiaDateString();
+    const spots = getCampusSpots(state);
+    const dayOrders = state.orders.filter(
+      (o) => (o.orderDate || getMalaysiaDateString(o.createdTimestamp || Date.now())) === targetDate
+    );
+    const stats = computeAnalyticsForOrders(dayOrders, state.vendors, spots);
+
+    const count = await cloudStore.settleAndArchiveOrdersByDate(targetDate, {
+      totalOrders: dayOrders.length,
+      totalRevenue: Number(stats.totalRevenue.toFixed(2)),
+      topVendor: stats.topVendors[0]?.name || '',
+      topDish: stats.topDishes[0]?.name || '',
+      topSpot: stats.spotRanking[0]?.name || ''
+    });
+    showToast(`已完成 ${targetDate} 日结归档（共收起 ${count} 单），数据已永久存入历史报表！`);
+    renderAdminApp();
+    return;
+  }
+
+  if (action === 'admin-export-csv') {
+    exportOrdersToCsv(state);
+    showToast('已导出 Excel (CSV) 完整运营数据报表！');
+    return;
+  }
 
   if (action === 'admin-toggle-store') {
     const vendor = cloudStore.getMerchantStoreById(btn.dataset.vendorId);
@@ -116,51 +199,16 @@ document.addEventListener('click', async (e) => {
 
   if (action === 'admin-delete-vendor') {
     const vid = btn.dataset.vendorId;
-    if (window.confirm('确定要从云端彻底删除该商家账户文件吗？')) {
+    if (window.confirm('确定要删除该商家吗？')) {
       await cloudStore.deleteMerchantStore(vid);
-      showToast('已从云端删除该商家文件。');
+      showToast('已删除该商家。');
     }
     return;
   }
 
   if (action === 'admin-toggle-block-user') {
     await cloudStore.toggleStudentBlock(btn.dataset.uid);
-    showToast('学生账户权限已更新！');
-    return;
-  }
-
-  if (action === 'admin-add-spot') {
-    const msName = (document.getElementById('new-spot-ms')?.value || '').trim();
-    const zhName = (document.getElementById('new-spot-zh')?.value || '').trim();
-    const lat = Number(document.getElementById('new-spot-lat')?.value || 6.4595);
-    const lng = Number(document.getElementById('new-spot-lng')?.value || 100.3548);
-    if (!msName) {
-      showToast('请填写地点名称。');
-      return;
-    }
-    const nextSpots = [
-      ...getCampusSpots(state),
-      {
-        id: 'unimap-spot-' + Date.now(),
-        lat,
-        lng,
-        name: {
-          ms: msName,
-          zh: zhName || msName,
-          en: msName
-        }
-      }
-    ];
-    await cloudStore.savePlatformConfig({ customSpots: nextSpots });
-    showToast('已添加新的 UniMAP 送达点！');
-    return;
-  }
-
-  if (action === 'admin-remove-spot') {
-    const sid = btn.dataset.spotId;
-    const nextSpots = getCampusSpots(state).filter((s) => s.id !== sid);
-    await cloudStore.savePlatformConfig({ customSpots: nextSpots });
-    showToast('已移除该送达点。');
+    showToast('学生账户状态已更新！');
   }
 });
 

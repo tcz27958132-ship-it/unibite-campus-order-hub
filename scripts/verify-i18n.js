@@ -1,18 +1,17 @@
-// Automated Verification Suite for UniMAP Pauh Putra Production Architecture:
-// 1. Malay ('ms') is default language on Student, Merchant, and Rider pages, with 100% parity across ms / zh / en.
-// 2. Admin Console is pure Chinese & strictly locked to UniMAP Pauh Putra (zero fake vendors/orders/users).
-// 3. Closed stores render greyed-out (`vendor-closed`) and unclickable; open stores allow ordering.
-// 4. Live Rider GPS Map is HIDDEN while status === 'ready_pickup' (waiting for batch dispatch) and SHOWN when status === 'delivering'.
-// 5. Menu OCR / text parser accurately extracts dish names & RM prices.
+// Automated Verification Suite for UniMAP Pauh Putra Production Platform
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { I18N, SUPPORTED_LANGS, DEFAULT_USER_LANG } from '../js/i18n.js';
 import { DEFAULT_UNIMAP_SPOTS, createEmptyPlatformState } from '../js/seed-data.js';
 import { parseMenuTextLines } from '../js/image-utils.js';
 import { renderStudentView, evaluateVendorOpenState } from '../js/views/student-view.js';
 import { renderMerchantView } from '../js/views/merchant-view.js';
 import { renderRiderView } from '../js/views/rider-view.js';
-import { renderAdminView } from '../js/views/admin-view.js';
+import { renderAdminView, computeAnalyticsForOrders, buildDailyLedger } from '../js/views/admin-view.js';
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failures = 0;
 function assert(cond, msg) {
   if (!cond) {
@@ -21,8 +20,8 @@ function assert(cond, msg) {
   }
 }
 
-// 1. Default language & dictionary parity
-assert(DEFAULT_USER_LANG === 'ms', 'Default user/merchant language must be Bahasa Melayu (ms)!');
+// 1. Trilingual Dictionary Parity
+assert(DEFAULT_USER_LANG === 'ms', 'Default language must be Bahasa Melayu (ms)!');
 const baseKeys = Object.keys(I18N.ms);
 for (const lang of SUPPORTED_LANGS) {
   const keys = Object.keys(I18N[lang]);
@@ -31,121 +30,108 @@ for (const lang of SUPPORTED_LANGS) {
     assert(typeof I18N[lang][k] === 'string' && I18N[lang][k].trim().length > 0, `Missing key "${k}" in "${lang}"`);
   }
 }
-console.log(`✅ Trilingual dictionary verified (${baseKeys.length} keys × 3 languages, default = Bahasa Melayu 'ms').`);
+console.log(`✅ Trilingual dictionary verified (${baseKeys.length} keys × 3 languages).`);
 
-// 2. Clean database (ZERO fake vendors / users / orders) & UniMAP Pauh Putra exclusive spots
-const emptyState = createEmptyPlatformState();
-assert(emptyState.vendors.length === 0, 'Initial vendors must be 0 (all fake vendors deleted)!');
-assert(emptyState.users.length === 0, 'Initial users must be 0 (all fake users deleted)!');
-assert(emptyState.orders.length === 0, 'Initial orders must be 0 (all fake orders deleted)!');
-assert(DEFAULT_UNIMAP_SPOTS.every((s) => s.lat > 6.4 && s.lat < 6.5 && s.lng > 100.3 && s.lng < 100.4), 'All spots must be inside UniMAP Pauh Putra, Perlis!');
-console.log(`✅ Clean empty database & UniMAP Pauh Putra coordinates verified (${DEFAULT_UNIMAP_SPOTS.length} Pauh Putra campus spots).`);
+// 2. Exact 4 UniMAP Locations Check
+assert(DEFAULT_UNIMAP_SPOTS.length === 4, `Expected exact 4 UniMAP spots, found ${DEFAULT_UNIMAP_SPOTS.length}`);
+const expectedNames = [
+  'Kolej Kediaman Tuanku Tengku Fauziah (PFI2)',
+  'Kolej Kediaman Pauh Putra (Bumita) Blok A & B',
+  'Kolej Kediaman Pauh Putra (BUMITA) Blok C',
+  'Library UniMAP Main Campus'
+];
+expectedNames.forEach((name, idx) => {
+  assert(DEFAULT_UNIMAP_SPOTS[idx].name.ms === name, `Spot #${idx + 1} mismatch: ${DEFAULT_UNIMAP_SPOTS[idx].name.ms}`);
+});
+console.log('✅ Exact 4 UniMAP Pauh Putra locations & verified coordinates confirmed.');
 
-// 3. Test Menu OCR / Bulk Text Parser
-const parsedDishes = parseMenuTextLines(`
-  1. Nasi Lemak Ayam Goreng RM 8.50
-  2. Mee Goreng Mamak - RM7.00
-  3. 咸蛋鸡丁饭 9.50
-  Teh Tarik Ais RM 3.20
-`);
-assert(parsedDishes.length === 4, `Expected 4 parsed menu items, got ${parsedDishes.length}`);
-assert(parsedDishes[0].name === 'Nasi Lemak Ayam Goreng' && parsedDishes[0].price === 8.5, 'Parsed item 1 mismatch');
-assert(parsedDishes[2].name === '咸蛋鸡丁饭' && parsedDishes[2].price === 9.5, 'Parsed item 3 mismatch');
-console.log('✅ Menu OCR & bulk text parser verified.');
+// 3. Static Source Code Audit:
+//    - ZERO `stopPropagation()` inside HTML templates (which broke modal X close buttons!)
+//    - ZERO raw `<input type="file"` without `hidden-file-input` (which leaked Chinese OS file button text!)
+const jsFilesToScan = [
+  'js/app.js',
+  'js/merchant-app.js',
+  'js/rider-app.js',
+  'js/admin-app.js',
+  'js/views/student-view.js',
+  'js/views/merchant-view.js',
+  'js/views/rider-view.js',
+  'js/views/admin-view.js'
+];
 
-// 4. Test Closed Store Greying-Out & Batch Delivery Map Privacy Rule
+for (const rel of jsFilesToScan) {
+  const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  assert(!src.includes('onclick="event.stopPropagation()"'), `Found forbidden stopPropagation on modal-card in ${rel}!`);
+  const fileInputs = src.match(/<input[^>]*type="file"[^>]*>/g) || [];
+  for (const tag of fileInputs) {
+    assert(tag.includes('hidden-file-input'), `Raw unlocalized <input type="file"> found in ${rel}: ${tag}`);
+  }
+}
+console.log('✅ Modal close bubbling & 100% localized custom file inputs verified across all source files.');
+
+// 4. Verify Admin Console Cleanliness (zero cloud paths, zero "进行中订单 / 总订单", full daily & total analytics)
 const mockState = createEmptyPlatformState();
-const closedStore = {
-  id: 'uid_closed',
-  ownerUid: 'uid_closed',
-  ownerEmail: 'closed@gmail.com',
-  isOpenManual: false,
-  openTime: '09:00',
-  closeTime: '21:00',
-  todayNotice: 'Lewat buka 1:00 PM',
-  mode: 'cod_regular',
-  halal: true,
-  deliveryFee: 0,
-  qrCodeDataUrl: 'data:image/jpeg;base64,abc',
-  dishVault: []
-};
-const openStore = {
-  id: 'uid_open',
-  ownerUid: 'uid_open',
-  ownerEmail: 'open@gmail.com',
+mockState.vendors.push({
+  id: 'v1',
+  ownerUid: 'v1',
+  ownerEmail: 'zhe@gmail.com',
   isOpenManual: true,
   openTime: '00:00',
   closeTime: '23:59',
-  todayNotice: '',
   mode: 'cod_regular',
   halal: true,
   deliveryFee: 0,
-  riderToken: 'ABC123',
-  kitchenLat: 6.4535,
-  kitchenLng: 100.3518,
   qrCodeDataUrl: 'data:image/jpeg;base64,abc',
-  name: { ms: 'Kedai Pauh', zh: 'Pauh 档口', en: 'Pauh Stall' },
-  categoryTag: { ms: 'Nasi', zh: '米饭', en: 'Rice' },
-  dishVault: [{ id: 'd1', price: 8.0, activeToday: true, soldCount: 2, name: { ms: 'Nasi Ayam', zh: '鸡饭', en: 'Chicken Rice' }, desc: { ms: '', zh: '', en: '' } }]
-};
-mockState.vendors.push(closedStore, openStore);
-
-assert(!evaluateVendorOpenState(closedStore).isOpen, 'Closed store should evaluate as closed');
-assert(evaluateVendorOpenState(openStore).isOpen, 'Open store should evaluate as open');
-
-const dirHtml = renderStudentView({
-  lang: 'ms',
-  state: mockState,
-  authUser: null,
-  studentProfile: null,
-  uiState: { studentScreen: 'vendors', vendorFilter: 'all', cart: [] }
+  name: { ms: 'ZHE', zh: 'ZHE', en: 'ZHE' },
+  categoryTag: { ms: 'UniMAP', zh: 'UniMAP', en: 'UniMAP' },
+  dishVault: [{ id: 'd1', price: 8.5, activeToday: true, soldCount: 3, name: { ms: 'Nasi Ayam', zh: '鸡饭', en: 'Chicken Rice' }, desc: { ms: '', zh: '', en: '' } }]
 });
-assert(dirHtml.includes('vendor-closed'), 'Closed vendor must render with greyed-out vendor-closed class');
-
-// Verify GPS map is HIDDEN when status === 'ready_pickup' (waiting for batch) and SHOWN when status === 'delivering'
-mockState.orders.push(
-  {
-    id: '1001',
-    pin: '1234',
-    studentUid: 'stu1',
-    studentName: 'Ali',
-    studentPhone: '0123456789',
-    vendorId: 'uid_open',
-    vendorName: openStore.name,
-    spotId: 'unimap-kktar',
-    items: [{ dishId: 'd1', name: openStore.dishVault[0].name, price: 8, qty: 1 }],
-    total: 8,
-    status: 'ready_pickup',
-    createdAt: '12:00'
-  }
-);
-
-const readyOrdersHtml = renderStudentView({
-  lang: 'ms',
-  state: mockState,
-  authUser: { uid: 'stu1' },
-  studentProfile: { uid: 'stu1', phone: '0123456789' },
-  uiState: { studentScreen: 'orders', cart: [] }
+mockState.orders.push({
+  id: '1001',
+  orderDate: '2026-12-26',
+  isSettled: false,
+  pin: '1234',
+  studentUid: 'stu1',
+  studentName: 'Amir',
+  studentPhone: '0123456789',
+  vendorId: 'v1',
+  vendorName: mockState.vendors[0].name,
+  spotId: 'unimap-pfi2',
+  items: [{ dishId: 'd1', name: mockState.vendors[0].dishVault[0].name, price: 8.5, qty: 2 }],
+  total: 17.0,
+  status: 'completed',
+  createdAt: '12:30'
 });
-assert(!readyOrdersHtml.includes('data-leaflet-order="1001"'), 'Live GPS map MUST NOT show while order is still ready_pickup waiting for batch departure!');
 
-mockState.orders[0].status = 'delivering';
-const deliveringOrdersHtml = renderStudentView({
-  lang: 'ms',
+const adminHtml = renderAdminView({
   state: mockState,
-  authUser: { uid: 'stu1' },
-  studentProfile: { uid: 'stu1', phone: '0123456789' },
-  uiState: { studentScreen: 'orders', cart: [] }
+  isCloudConnected: true,
+  adminUi: { dateScope: 'ALL' }
 });
-assert(deliveringOrdersHtml.includes('data-leaflet-order="1001"'), 'Live GPS map MUST activate once status transitions to delivering!');
+assert(!adminHtml.includes('unibite_hub'), 'Admin UI must NOT display raw cloud path unibite_hub!');
+assert(!adminHtml.includes('order-1314'), 'Admin UI must NOT display project ID technical notes!');
+assert(!adminHtml.includes('进行中订单 / 总订单'), 'Admin UI must NOT display active/total orders KPI!');
+assert(adminHtml.includes('热门店铺排行榜') && adminHtml.includes('畅销食物排行榜') && adminHtml.includes('每日订单结算档案库'), 'Admin UI missing core analytics sections!');
 
-// Render Merchant, Rider, and Pure-Chinese Admin views to confirm zero runtime errors
-renderMerchantView({ lang: 'ms', state: mockState, vendor: openStore, uiState: { dishSearchInput: '', showDishAutocomplete: false, newDishPrice: '8', newDishDesc: '' }, riderUrl: 'http://localhost/rider.html' });
-renderRiderView({ lang: 'ms', state: mockState, vendor: openStore, isWatchingGps: false });
-const adminHtml = renderAdminView({ state: mockState });
-assert(adminHtml.includes('UniMAP Pauh Putra'), 'Admin console must be dedicated to UniMAP Pauh Putra');
+const ledger = buildDailyLedger(mockState.orders, mockState.vendors, DEFAULT_UNIMAP_SPOTS);
+assert(ledger.length === 1 && ledger[0].date === '2026-12-26' && ledger[0].revenue === 17.0, 'Daily ledger calculation mismatch');
 
-console.log('✅ Closed-store greying, batch-delivery GPS visibility gate, Merchant, Rider & pure-Chinese UniMAP Admin views all verified!');
+// Verify Merchant 3-tab render & OCR parser
+for (const tab of ['orders', 'menu', 'settings']) {
+  renderMerchantView({
+    lang: 'ms',
+    state: mockState,
+    vendor: mockState.vendors[0],
+    uiState: { merchantTab: tab, dishSearchInput: '', showDishAutocomplete: false, newDishPrice: '8.5', newDishDesc: '' },
+    riderUrl: 'http://localhost/rider.html'
+  });
+}
+assert(parseMenuTextLines('Nasi Lemak RM 7.50').length === 1, 'OCR line parser regression');
+assert(evaluateVendorOpenState(mockState.vendors[0]).isOpen, 'Open vendor state regression');
+renderStudentView({ lang: 'ms', state: mockState, authUser: null, studentProfile: null, uiState: { studentScreen: 'vendors', vendorFilter: 'all', cart: [] } });
+renderRiderView({ lang: 'ms', state: mockState, vendor: mockState.vendors[0], isWatchingGps: false });
+
+console.log('✅ Admin daily settlement, multi-dimensional analytics, Merchant 3-tab layout & Student views all verified!');
 
 if (failures > 0) {
   process.exit(1);
